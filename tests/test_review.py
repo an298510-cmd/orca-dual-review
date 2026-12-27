@@ -123,7 +123,7 @@ class Bridge(unittest.TestCase):
         self.assertEqual(role, 'agy')
         for phrase in (PROOF, QUESTION):
             self.assertIn(phrase, prompt)
-        for private in (SID,'旧工作内容','无关工具输出','附件私密文字','隐私思考','attachment.png','~/.local/share/orca-duo/双审'):
+        for private in (SID,'旧工作内容','无关工具输出','附件私密文字','隐私思考','attachment.png',app.COMMAND):
             self.assertNotIn(private, prompt)
 
     def test_deep_reversed(self):
@@ -150,7 +150,7 @@ class Bridge(unittest.TestCase):
             self.edit(marker+QUESTION)
             self.assertEqual(app.current()[1],QUESTION)
         for text in (QUESTION, ' '+PAIR+QUESTION, '引用'+PAIR+QUESTION, PAIR+DEEP+QUESTION,
-                     PAIR+'[Image #3]', '【双人协作】 '+QUESTION, PAIR.replace('双审','别的')+QUESTION):
+                     PAIR+'[Image #3]', '【双人协作】 '+QUESTION, PAIR.replace(app.COMMAND,'另一个命令')+QUESTION):
             self.edit(text)
             self.assertRaises(app.Refuse, self.start)
         self.engine.assert_not_called()

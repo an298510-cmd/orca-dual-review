@@ -19,10 +19,12 @@ jobs:
       - name: Test review bridge, CLI isolation and timeline on Windows
         shell: pwsh
         run: |
+          $failures = 0
           foreach ($name in 'review','cross','engines','win_engines','progress') {
             python -IB -X utf8 "tests/test_$name.py"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($LASTEXITCODE -ne 0) { $failures++ }
           }
+          exit $failures
       - name: Test Windows input guard, marker parsing and positioning
         shell: pwsh
         run: |
