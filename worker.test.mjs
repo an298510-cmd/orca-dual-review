@@ -29,3 +29,14 @@ test('按实际经办方显示每个活动阶段',()=>{
     }
   }
 })
+
+import {windowsEnv,pythonPaths} from './windows.mjs'
+test('Windows helpers use account folders, never workspace PATH or inherited tokens',()=>{
+ const home='C:\\Users\\测试 User'
+ const env=windowsEnv({SystemRoot:'C:\\Windows',PATH:'C:\\project',PYTHONPATH:'.',GITHUB_TOKEN:'secret'},home)
+ assert.equal(env.PATH,'C:\\Windows\\System32;C:\\Windows')
+ assert(!('PYTHONPATH' in env || 'GITHUB_TOKEN' in env))
+ assert(pythonPaths(env).includes(home+'\\AppData\\Local\\Programs\\Python\\Python312\\python.exe'))
+ assert(pythonPaths(env).every(exe=>exe.endsWith('\\python.exe')&&!exe.includes('project')))
+ assert(!display('platform').text.includes('仅限 macOS'))
+})

@@ -182,11 +182,11 @@ def candidates(root):
                     yield info.st_mtime_ns, entry.path
 
 
-def open_record(path):
+def _open_record(path):
     if os.name != 'nt':
         return open(path, 'rb')
-    # A normal Windows CRT open briefly blocks the reviewer's atomic replace.
-    # Keep FILE_SHARE_DELETE and never follow a last-moment reparse point.
+    # Never follow a last-moment reparse point. Windows can still reject
+    # os.replace on an open destination even with FILE_SHARE_DELETE set.
     handle = _create(str(path), _GENERIC_READ, _SHARE_ALL, None,
                      _OPEN_EXISTING, _OPEN_REPARSE_POINT, None)
     if handle == w.HANDLE(-1).value:
@@ -199,14 +199,20 @@ def open_record(path):
     return os.fdopen(fd, 'rb')
 
 
-def load(path):
-    with open_record(path) as stream:
+def read_record(path):
+    # Keep the handle only for one bounded read. Parsing, validation and all
+    # journal queries run after close; the writer retries short sharing races.
+    with _open_record(path) as stream:
         info = os.fstat(stream.fileno())
         if (linked(info) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                 or not os.path.samestat(info, path.lstat())):
             return None
-        raw = stream.read(MAX_RUN)
-    if len(raw) >= MAX_RUN:
+        return stream.read(MAX_RUN)
+
+
+def load(path):
+    raw = read_record(path)
+    if not raw or len(raw) >= MAX_RUN:
         return None
     run = json.loads(raw.decode('utf8'))
     if (run['id'] != path.stem or run['mode'] not in ('pair', 'deep', 'cross')

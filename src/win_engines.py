@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import sysconfig
+import tempfile
 import threading
 import time
 
@@ -121,6 +122,30 @@ def agy_policy(root):
     return "findstr.exe . review-deny.json", settings
 
 
+def cleanup(tmp):
+    """A Windows handle may outlive process exit by a few scheduler ticks."""
+    for delay in (.02, .04, .08, .16, .32, None):
+        try:
+            tmp.cleanup()
+            return
+        except OSError as error:
+            if delay is None or getattr(error, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+
+
+@contextlib.contextmanager
+def workspace():
+    tmp = tempfile.TemporaryDirectory(prefix="orca-review-", dir=folders()["local"])
+    try:
+        yield tmp.name
+    finally:
+        try:
+            cleanup(tmp)
+        except OSError:
+            raise engines.ReviewError("审查临时目录清理失败，请检查 Windows 文件占用与权限。") from None
+
+
 @contextlib.contextmanager
 def _job():
     """Kill only this invocation's descendants when our last job handle closes."""
@@ -134,6 +159,10 @@ def _job():
         _fields_ = [("basic", BasicLimits), ("io_counters", ctypes.c_uint64 * 6),
                     ("memory_limits_and_peaks", ctypes.c_size_t * 4)]
 
+    class Accounting(ctypes.Structure):
+        _fields_ = [("times", ctypes.c_int64 * 4), ("faults", wt.DWORD), ("total", wt.DWORD),
+                    ("active", wt.DWORD), ("terminated", wt.DWORD)]
+
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 
     def api(name, result, *args):
@@ -144,6 +173,8 @@ def _job():
     create = api("CreateJobObjectW", wt.HANDLE, wt.LPVOID, wt.LPCWSTR)
     configure = api("SetInformationJobObject", wt.BOOL, wt.HANDLE, ctypes.c_int, wt.LPVOID, wt.DWORD)
     assign = api("AssignProcessToJobObject", wt.BOOL, wt.HANDLE, wt.HANDLE)
+    query = api("QueryInformationJobObject", wt.BOOL, wt.HANDLE, ctypes.c_int, wt.LPVOID, wt.DWORD, wt.LPVOID)
+    terminate = api("TerminateJobObject", wt.BOOL, wt.HANDLE, wt.UINT)
     open_process = api("OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
     close = api("CloseHandle", wt.BOOL, wt.HANDLE)
     job = create(None, None)
@@ -165,7 +196,25 @@ def _job():
             finally:
                 close(handle)
 
-        yield attach
+        def active():
+            counters = Accounting()
+            if not query(job, 1, ctypes.byref(counters), ctypes.sizeof(counters), None):
+                raise engines.ReviewError("无法确认 Windows 审查进程是否已结束。")
+            return counters.active
+
+        try:
+            yield attach
+        finally:
+            # Closing a job handle alone does not wait for its children to
+            # release their current directories. Drain the entire job first.
+            if active():
+                if not terminate(job, 1):
+                    raise engines.ReviewError("Windows 审查进程清理失败。")
+                limit = time.monotonic() + 2
+                while active():
+                    if time.monotonic() >= limit:
+                        raise engines.ReviewError("等待 Windows 审查进程释放文件超时。")
+                    time.sleep(.01)
     finally:
         close(job)
 

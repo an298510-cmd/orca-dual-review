@@ -343,8 +343,9 @@ def run_review(provider: str, prompt: str, timeout: int = 160, *, cancel_event=N
         deadline = time.monotonic() + timeout
         # Do not inherit a project-supplied TMPDIR or place the scratch
         # workspace under a repository with its own hooks and instructions.
-        tempdir = win_engines.folders()["local"] if os.name == "nt" else "/tmp"
-        with tempfile.TemporaryDirectory(prefix="orca-review-", dir=tempdir) as directory:
+        workspace = (win_engines.workspace() if os.name == "nt"
+                     else tempfile.TemporaryDirectory(prefix="orca-review-", dir="/tmp"))
+        with workspace as directory:
             root = Path(directory)
             cmd, body = _prepare(provider, prompt, root, timeout)
             _check_active(cancel_event)

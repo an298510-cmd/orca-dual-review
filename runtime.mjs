@@ -1,5 +1,6 @@
-// Source-only distribution. Compile the checked-in Swift on this Mac; never
+// Source-only distribution. Compile Swift on Mac or C# on Windows. Never
 // download an executable or run a shell to build a command line.
+import {prepareWindows, windowsEnv} from './windows.mjs'
 import {execFile} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
 import {lstat, mkdir, readFile, rename, writeFile, chmod, unlink} from 'node:fs/promises'
@@ -16,6 +17,7 @@ const swiftArgs=['-swift-version','5','-O']
 const home=userInfo().homedir
 
 export function childEnv() {
+  if(process.platform==="win32")return windowsEnv()
   return {HOME:home,LANG:'zh_CN.UTF-8',PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}
 }
 async function info(p){
@@ -35,7 +37,9 @@ async function privateFile(p){
 function quote(value){
   return "'"+value.replaceAll("'", "'\\''")+"'"
 }
-export async function prepare({root=join(home,'.local','share','orca-duo'),signal,progress=()=>{}}={}){
+export async function prepare({root,signal,progress=()=>{}}={}){
+  if(process.platform==='win32')return prepareWindows({root,signal,progress})
+  root??=join(home,'.local','share','orca-duo')
   if(process.platform!=='darwin')throw Error('platform')
   const opts={env:childEnv(),timeout:120000,signal,cwd:source}
   const cache=join(root,'build')

@@ -238,9 +238,16 @@ class Progress(unittest.TestCase):
         self.record()
         new = self.path.with_suffix('.tmp')
         new.write_text(json.dumps(dict(self.run, review='替换结果')), encoding='utf8')
-        with progress.open_record(self.path) as handle:
+        decode = json.loads
+
+        def replace_while_decoding(raw):
+            # An open destination may block os.replace on Windows. Replace
+            # at the first instruction after the read, before parsing starts.
             os.replace(new, self.path)
-            self.assertEqual(json.load(handle)['review'], '复核意见')
+            return decode(raw)
+
+        with patch.object(progress.json, 'loads', side_effect=replace_while_decoding):
+            self.assertEqual(progress.load(self.path)['review'], '复核意见')
         self.assertIn('替换结果', str(progress.snapshot(now=NOW)))
 
     def test_newer_user_message_in_same_turn(self):

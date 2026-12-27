@@ -9,7 +9,7 @@ import tempfile
 import time
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import engines as e
@@ -19,7 +19,7 @@ import win_engines as w
 class WindowsFixtures(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="dual test-中文-")
-        self.addCleanup(tmp.cleanup)
+        self.addCleanup(w.cleanup, tmp)
         self.root = Path(tmp.name).resolve()
         self.paths = {name: self.root / name for name in ("home", "local", "roaming", "windows")}
         for path in self.paths.values():
@@ -126,16 +126,34 @@ class WindowsFixtures(unittest.TestCase):
                     raise e.ReviewError("模拟任务绑定失败")
             yield attach
 
-        # Exercise exactly the same gate and pipe path on macOS/Linux. Only
-        # replace the Windows creation flag and the OS job assignment itself.
-        gate = "import subprocess;subprocess.CREATE_NO_WINDOW=0\n" + w._GATE
-        with patch.object(w, "_job", fake_job), patch.object(w, "_GATE", gate), \
-                patch.object(subprocess, "CREATE_NO_WINDOW", 0, create=True):
+        # Exercise the real job on Windows so failure also reaps descendants.
+        with contextlib.ExitStack() as stack:
+            if os.name != "nt" or assignment_failure:
+                stack.enter_context(patch.object(w, "_job", fake_job))
+            if os.name != "nt":
+                gate = "import subprocess;subprocess.CREATE_NO_WINDOW=0\n" + w._GATE
+                stack.enter_context(patch.object(w, "_GATE", gate))
+                stack.enter_context(patch.object(subprocess, "CREATE_NO_WINDOW", 0, create=True))
             try:
                 return w.exchange([sys.executable, "-IB", "-X", "utf8", "-c", code], self.root, "agy",
                                   b"x" * 145000, time.monotonic() + 7, None)
             finally:
                 self.assertEqual(canary.exists(), not assignment_failure)
+
+    def test_cleanup_retries_only_transient_locks_and_surfaces_failure(self):
+        busy = PermissionError()
+        busy.winerror = 32
+        tmp = Mock()
+        with patch.object(w.time, "sleep"):
+            tmp.cleanup.side_effect = [busy, busy, None]
+            w.cleanup(tmp)
+            self.assertEqual(tmp.cleanup.call_count, 3)
+            tmp.cleanup.side_effect = busy
+            self.assertRaises(PermissionError, w.cleanup, tmp)
+            self.assertEqual(tmp.cleanup.call_count, 9)
+            tmp.cleanup.side_effect = OSError()
+            self.assertRaises(OSError, w.cleanup, tmp)
+            self.assertEqual(tmp.cleanup.call_count, 10)
 
     def test_guard_fails_before_cli_start(self):
         with self.assertRaisesRegex(e.ReviewError, "绑定失败"):
