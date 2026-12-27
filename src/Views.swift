@@ -179,7 +179,7 @@ func reportText(_ raw:String)->NSAttributedString {
 final class Workflow:Sheet {
     var mode=Choice.normal
     var lead="Codex",peer="反重力"
-    var height:CGFloat { [148,244,292,302][mode.rawValue] }
+    var height:CGFloat { [148,244,292,343][mode.rawValue] }
     func label(_ s:String,_ x:CGFloat,_ y:CGFloat,_ w:CGFloat,_ color:NSColor,_ size:CGFloat=12,_ weight:NSFont.Weight = .medium){
         let p=NSMutableParagraphStyle();p.alignment = .center
         (s as NSString).draw(in:CGRect(x:x,y:y,width:w,height:22),withAttributes:[.font:NSFont.systemFont(ofSize:size,weight:weight),.foregroundColor:color,.paragraphStyle:p])
@@ -204,6 +204,60 @@ final class Workflow:Sheet {
             text(action,x+82,y+8,12.5,.labelColor,.medium)
         }
     }
+    // Ease in and out vertically at each card. Separate the two crossing
+    // routes with a background stroke so the intersection isn't a junction.
+    private func route(_ x:CGFloat,_ y:CGFloat,_ to:CGFloat,_ bottom:CGFloat,
+                       _ tint:NSColor, exchange:Bool=false, over:Bool=false){
+        let a=CGPoint(x:x,y:y), b=CGPoint(x:to,y:bottom)
+        let h=bottom-y, dx=to-x, path=NSBezierPath()
+        path.move(to:a)
+        if exchange {
+            let m=CGPoint(x:x+dx/2,y:y+h/2)
+            path.curve(to:m,controlPoint1:CGPoint(x:x,y:y+h*0.44),
+                       controlPoint2:CGPoint(x:m.x-dx*0.19,y:m.y-h*0.37))
+            path.curve(to:b,controlPoint1:CGPoint(x:m.x+dx*0.19,y:m.y+h*0.37),
+                       controlPoint2:CGPoint(x:to,y:bottom-h*0.44))
+        }else{
+            path.curve(to:b,controlPoint1:CGPoint(x:x,y:y+h*0.60),
+                       controlPoint2:CGPoint(x:to,y:bottom-h*0.60))
+        }
+        path.lineCapStyle = .round
+        if over {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect:CGRect(x:(x+to)/2-18,y:y,width:36,height:h)).addClip()
+            NSColor.windowBackgroundColor.setStroke()
+            path.lineWidth=6.5;path.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let color=tint.withAlphaComponent(exchange ? 0.9:0.72)
+        color.setStroke()
+        path.lineWidth=exchange ? 1.8:1.5;path.stroke()
+        let arrow=NSBezierPath()
+        arrow.move(to:CGPoint(x:to-3.1,y:bottom-3.6));arrow.line(to:b)
+        arrow.line(to:CGPoint(x:to+3.1,y:bottom-3.6))
+        arrow.lineWidth=path.lineWidth;arrow.lineJoinStyle = .round;arrow.lineCapStyle = .round;arrow.stroke()
+        if exchange {
+            color.setFill()
+            NSBezierPath(ovalIn:CGRect(x:x-2.3,y:y-2.3,width:4.6,height:4.6)).fill()
+        }
+    }
+    private func crossFlow(){
+        let blue=ink(.pair),green=ink(.deep)
+        let l:CGFloat=74,r:CGFloat=204
+        route(137,61,l,85,blue)
+        route(141,61,r,85,green)
+        card("Codex","独立出稿",89,14,120)
+        card("反重力","独立出稿",89,144,120)
+        label("交换初稿",14,140,250,.secondaryLabelColor,10.5,.medium)
+        route(r,138,l,192,green,exchange:true)
+        route(l,138,r,192,blue,exchange:true,over:true)
+        card("Codex","审查反重力的稿件",196,14,120)
+        card("反重力","审查 Codex 的稿件",196,144,120)
+        route(l,246,130,271,blue)
+        route(r,246,148,271,green)
+        card(lead,"汇总双方意见并答复",275)
+        label("双方各调用 2 次",14,bounds.height-28,250,.secondaryLabelColor,11)
+    }
     override func draw(_ d:NSRect){
         super.draw(d)
         let color=ink(mode)
@@ -213,17 +267,7 @@ final class Workflow:Sheet {
         label("你提交问题",14,42,250,.secondaryLabelColor,11.5)
         let center:CGFloat=139
         if mode == .cross {
-            for x:CGFloat in [74,204] {
-                link(CGPoint(x:center,y:60),CGPoint(x:x,y:77))
-                link(CGPoint(x:x,y:131),CGPoint(x:278-x,y:158))
-                link(CGPoint(x:x,y:212),CGPoint(x:x<139 ? 131:147,y:230))
-            }
-            card("Codex","独立出稿",80,14,120)
-            card("反重力","独立出稿",80,144,120)
-            card("Codex","审查反重力的稿件",161,14,120)
-            card("反重力","审查 Codex 的稿件",161,144,120)
-            card(lead,"汇总双方意见并答复",234)
-            label("双方各调用 2 次",14,bounds.height-28,250,.secondaryLabelColor,11)
+            crossFlow()
         }else{
             let stages=[[(lead,"直接答复")],[(lead,"准备方案"),(peer,"检查方案和证据"),(lead,"核实意见并答复")],
                         [(peer,"独立分析"),(lead,"准备方案"),(peer,"第二轮复核"),(lead,"核实意见并答复")]][mode.rawValue]

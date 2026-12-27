@@ -4,13 +4,13 @@
 
 **macOS · Windows 公开测试 · Orca ≥ 1.4.300 · 中文界面 · MIT**
 
-[下载双平台测试版 v1.3.0-beta.1](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.1) · [Mac 稳定版 v1.2.1](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.2.1) · [安装](#安装) · [权限与隐私](#权限与隐私)
+[下载双平台测试版 v1.3.0-beta.2](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2) · [Mac 稳定版 v1.2.1](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.2.1) · [安装](#安装) · [权限与隐私](#权限与隐私)
 
 ![双审模式选择与交叉会审流程，使用虚构的订单重复提交案例](assets/overview.png)
 
 ## 先看流程，再选模式
 
-在「双审」菜单中将鼠标停在任一模式上，约 0.2 秒后会出现流程预览。移开就收起。预览不会更改草稿、启动审查或使用模型额度。
+在「双审」菜单中将鼠标停在任一模式上，约 0.2 秒后会出现流程预览。移开就收起。预览不会更改草稿、启动审查或使用模型额度。交叉会审中，蓝线表示 Codex 的稿件，青绿线表示反重力的稿件，沿箭头即可看到由谁复核。
 
 | 模式 | 工作顺序 | 适合什么任务 | 额外模型调用 |
 | --- | --- | --- | --- |
@@ -30,10 +30,10 @@
 | Windows 测试版 | 建议使用已更新的 Windows 11 x64、.NET Framework 4.8、[Python 3.10 或更高版本](https://www.python.org/downloads/windows/) 和 PowerShell 7。Python 请选默认用户安装路径。首次启用使用系统自带 C# 编译器，无需 Visual Studio。 |
 | macOS | 需要 Apple Command Line Tools、Swift 和系统 Python 3.9 或更新版本。缺少开发工具时可运行 `xcode-select --install`。首次启用在本机编译 Swift 界面。 |
 
-**下载测试版**。在 [Release 页面](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.1) 下载 ZIP，解压到本机，在 **Orca → 设置 → 插件 → 添加插件** 选择包含 `orca-plugin.json` 的文件夹。也可以在本机终端明确指定测试版，避免默认安装旧版。
+**下载测试版**。在 [Release 页面](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2) 下载 ZIP，解压到本机，在 **Orca → 设置 → 插件 → 添加插件** 选择包含 `orca-plugin.json` 的文件夹。也可以在本机终端明确指定测试版，避免默认安装旧版。
 
 ```sh
-orca plugin install an298510-cmd/orca-dual-review@v1.3.0-beta.1
+orca plugin install an298510-cmd/orca-dual-review@v1.3.0-beta.2
 ```
 
 启用前核对仓库与插件权限。首次安装会要求你批准本机代码执行。文件夹安装时发布者显示为 local。Mac 用户若看到「双审权限」，请在 **系统设置 → 隐私与安全性 → 辅助功能** 核对 Orca 授权。

@@ -40,8 +40,8 @@ public sealed class History : Form
         public Run[] runs { get; set; }
     }
 
-    static readonly Color Jade = Color.FromArgb(8, 124, 105);
-    static readonly Color Indigo = Color.FromArgb(66, 85, 207);
+    static readonly Color Jade = CrossLinks.Antigravity;
+    static readonly Color Indigo = CrossLinks.Codex;
     static readonly Color Amber = Color.FromArgb(173, 76, 17);
     static readonly Color Ink = Color.FromArgb(31, 41, 52);
     static readonly Color Muted = Color.FromArgb(90, 105, 119);
@@ -348,15 +348,23 @@ public sealed class History : Form
         empty.Bounds = viewport.Bounds;
         if (current == null) return;
         var rows = cards.GroupBy(b => b.Data.row).OrderBy(g => g.Key).Select(g => g.ToArray()).ToArray();
-        int gap = Px(current.mode == "cross" ? 28 : 19);
-        int content = rows.Sum(row => Px(row.Length == 2 ? 101 : 78)) + gap * (rows.Length - 1);
+        var gaps = new int[rows.Length];
+        for (int i = 1; i < rows.Length; ++i)
+        {
+            bool fromPair = rows[i - 1].Length == 2, toPair = rows[i].Length == 2;
+            gaps[i] = Px(fromPair && toPair ? CrossLinks.SwapGap :
+                         fromPair || toPair ? CrossLinks.BranchGap : 19);
+        }
+        int content = rows.Sum(row => Px(row.Length == 2 ? 101 : 78)) + gaps.Sum();
         int width = viewport.Width - (content <= viewport.Height ? 0 :
             Math.Max(Px(20), SystemInformation.VerticalScrollBarWidth));
         width = Math.Max(1, width);
         flow.Size = new Size(width, content);
         int dy = 0, sep = Px(12);
-        foreach (Card[] row in rows)
+        for (int r = 0; r < rows.Length; ++r)
         {
+            Card[] row = rows[r];
+            dy += gaps[r];
             int height = Px(row.Length == 2 ? 101 : 78);
             int cell = row.Length == 2 ? (width - sep) / 2 : width;
             for (int i = 0; i < row.Length; ++i)
@@ -364,7 +372,7 @@ public sealed class History : Form
                 row[i].Narrow = row.Length == 2;
                 row[i].SetBounds(i * (cell + sep), dy, cell, height);
             }
-            dy += height + gap;
+            dy += height;
         }
         flow.Rows = rows;
         flow.Invalidate();
@@ -392,13 +400,19 @@ public sealed class History : Form
             for (int row = 1; row < Rows.Length; ++row)
             {
                 Card[] a = Rows[row - 1], b = Rows[row];
-                if (a.Length == 2 && b.Length == 2)
+                if (a.Length == 1 && b.Length == 1)
                 {
-                    Link(e.Graphics, a[0], b[1]);
-                    Link(e.Graphics, a[1], b[0]);
+                    Link(e.Graphics, a[0], b[0]);
+                    continue;
                 }
-                else foreach (Card source in a)
-                    foreach (Card dest in b) Link(e.Graphics, source, dest);
+                // Split according to the receiving models, then keep each
+                // outgoing draft or review in its author's color.
+                Card[] pair = a.Length == 2 ? a : b;
+                CrossLinks.Draw(e.Graphics, OwnerWindow.unit, a[0].Bottom, b[0].Top,
+                    pair[0].Left + pair[0].Width / 2f, pair[1].Left + pair[1].Width / 2f,
+                    a.Length == 2, b.Length == 2,
+                    a[0].Data.state == "done", a[a.Length - 1].Data.state == "done",
+                    pair[0].Data.actor, pair[1].Data.actor);
             }
         }
 

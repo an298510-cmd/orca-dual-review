@@ -190,6 +190,29 @@ sealed class Desktop : ApplicationContext {
         base.ExitThreadCore();
     }
     static void Check(bool ok){if(!ok)throw new InvalidDataException("Windows UI check");}
+    static bool HasLink(Bitmap frame,int x,int y,bool blue){
+        for(int i=x-3;i<=x+3;i++)for(int k=y-2;k<=y+2;k++){
+            Color c=frame.GetPixel(i,k);
+            if(blue ? c.B-c.G>55 : c.G-c.R>55)return true;
+        }
+        return false;
+    }
+    static void TestRoutes(){
+        // Both colors must arrive in the opposite column, at every DPI.
+        foreach(float scale in new[]{1f,1.25f,1.5f,2f}){
+            int left=(int)(83*scale),right=(int)(231*scale);
+            int bottom=(int)(CrossLinks.SwapGap*scale);
+            using(var image=new Bitmap((int)(314*scale),bottom))
+            using(var g=Graphics.FromImage(image)){
+                g.Clear(Color.White);
+                g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                CrossLinks.Draw(g,scale,0,bottom,left,right,true,true);
+                int edge=(int)(5*scale);
+                Check(HasLink(image,left,edge,true) && HasLink(image,right,edge,false));
+                Check(HasLink(image,left,bottom-edge,false) && HasLink(image,right,bottom-edge,true));
+            }
+        }
+    }
     static void SelfTest(bool render){
         foreach(string key in Modes.Keys){
             string draft="🌱 方案  A\n第二行";
@@ -200,6 +223,7 @@ sealed class Desktop : ApplicationContext {
         }
         if(!render)return;
         History.Test();
+        TestRoutes();
         using(var preview=new Preview()){
             for(int i=0;i<4;i++){
                 preview.Mode=i;preview.Lead="codex";preview.ClientSize=new Size(314,preview.PanelHeight);

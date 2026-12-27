@@ -10,8 +10,8 @@ class Overlay : Form
 {
     protected static readonly Color Ink = Color.FromArgb(29,38,49);
     protected static readonly Color Dim = Color.FromArgb(92,106,123);
-    protected static readonly Color Blue = Color.FromArgb(66,85,207);
-    protected static readonly Color Teal = Color.FromArgb(8,124,105);
+    protected static readonly Color Blue = CrossLinks.Codex;
+    protected static readonly Color Teal = CrossLinks.Antigravity;
     protected static readonly Color Violet = Color.FromArgb(116,68,193);
     protected static readonly Color Edge = Color.FromArgb(213,220,229);
     protected static readonly Color[] Tints = {Dim,Blue,Teal,Violet};
@@ -72,10 +72,77 @@ sealed class Chip : Overlay {
     }
 }
 
+// One set of paths for the scaled preview and the physical-pixel history
+// canvas. Both endpoints are vertical, including at the two distinct joins.
+static class CrossLinks
+{
+    public const int BranchGap=32, SwapGap=54;
+    public static readonly Color Codex=Color.FromArgb(66,85,207);
+    public static readonly Color Antigravity=Color.FromArgb(8,124,105);
+
+    static void Arrow(Graphics g, float scale, float x, float y, float tx, float ty,
+                      string actor, bool sent, bool bridge)
+    {
+        Color color=actor=="agy" ? Antigravity : Codex;
+        float end=ty-5*scale, depth=end-y;
+        if(depth<=0)return;
+        using(var path=new GraphicsPath())
+        using(var pen=new Pen(Color.FromArgb(sent?214:94,color),1.75f*scale)) {
+            pen.StartCap=pen.EndCap=LineCap.Round;
+            pen.LineJoin=LineJoin.Round;
+            // Mirrored cubics have the same tangent at the crossover. Keep it
+            // steep enough to distinguish the two paths even in a wide window.
+            float mx=(x+tx)/2, my=(y+end)/2;
+            float dx=Math.Sign(tx-x)*Math.Min(Math.Abs(tx-x)*.19f,28*scale);
+            float dy=depth*.35f, shoulder=depth*.44f;
+            path.AddBezier(x,y,x,y+shoulder,mx-dx,my-dy,mx,my);
+            path.AddBezier(mx,my,mx+dx,my+dy,tx,end-shoulder,tx,end);
+            path.AddLine(tx,end,tx,ty);
+            if(bridge)using(var white=new Pen(Color.White,5.8f*scale))g.DrawPath(white,path);
+            if(!sent)pen.DashStyle=DashStyle.Dash;
+            g.DrawPath(pen,path);
+            pen.DashStyle=DashStyle.Solid;
+            float wing=3.4f*scale;
+            g.DrawLines(pen,new[]{new PointF(tx-wing,ty-wing),new PointF(tx,ty),
+                                  new PointF(tx+wing,ty-wing)});
+        }
+    }
+
+    public static void Draw(Graphics g, float scale, float top, float bottom, float left, float right,
+                            bool fromPair, bool toPair, bool sentLeft=true, bool sentRight=true,
+                            string actorLeft="codex", string actorRight="agy")
+    {
+        float mid=(left+right)/2, y=top+3*scale, ty=bottom-3*scale;
+        if(fromPair && toPair) {
+            // The solid path goes over a pending one. Leave a white break in
+            // the path underneath, so the crossing never reads as a junction.
+            bool leftAbove=sentLeft && !sentRight;
+            if(!leftAbove)Arrow(g,scale,left,y,right,ty,actorLeft,sentLeft,false);
+            Arrow(g,scale,right,y,left,ty,actorRight,sentRight,!leftAbove);
+            if(leftAbove)Arrow(g,scale,left,y,right,ty,actorLeft,true,true);
+            if(right-left>=138*scale && bottom-top>=50*scale) {
+                using(var font=new Font("Microsoft YaHei UI",11*scale,FontStyle.Regular,GraphicsUnit.Pixel))
+                using(var ink=new SolidBrush(Color.FromArgb(92,106,123)))
+                using(var fmt=new StringFormat{Alignment=StringAlignment.Center,
+                    LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap})
+                    g.DrawString("交换初稿",font,ink,new RectangleF(mid-32*scale,top,64*scale,15*scale),fmt);
+            }
+        } else if(toPair) {
+            Arrow(g,scale,mid-5*scale,y,left,ty,actorLeft,sentLeft,false);
+            Arrow(g,scale,mid+5*scale,y,right,ty,actorRight,sentRight,false);
+        } else {
+            Arrow(g,scale,left,y,mid-10*scale,ty,actorLeft,sentLeft,false);
+            Arrow(g,scale,right,y,mid+10*scale,ty,actorRight,sentRight,false);
+        }
+    }
+}
+
 sealed class Preview : Overlay {
     public int Mode;
     public string Lead;
-    static readonly int[] Heights={166,276,331,327};
+    const int DraftTop=62+CrossLinks.BranchGap, ReviewTop=DraftTop+50+CrossLinks.SwapGap;
+    const int AnswerTop=ReviewTop+50+CrossLinks.BranchGap;
+    static readonly int[] Heights={166,276,331,AnswerTop+82};
     public int PanelHeight {get{return Heights[Mode];}}
     static void Arrow(Graphics g,int x,int y,int x2,int y2){
         using(var pen=new Pen(Dim,1.4f))
@@ -102,15 +169,14 @@ sealed class Preview : Overlay {
         string lead=Lead=="agy"?"反重力":Lead=="codex"?"Codex":"主助手";
         string peer=Lead=="agy"?"Codex":Lead=="codex"?"反重力":"另一方";
         if(Mode==3){
-            foreach(int x in new[]{83,231}){
-                Arrow(g,157,64,x,81); Arrow(g,x,137,314-x,166);
-                Arrow(g,x,222,x<157?148:166,242);
-            }
-            Node(g,"Codex","独立出稿",15,84,true);
-            Node(g,"反重力","独立出稿",163,84,true);
-            Node(g,"Codex","审查反重力的稿件",15,169,true);
-            Node(g,"反重力","审查 Codex 的稿件",163,169,true);
-            Node(g,lead,"汇总双方意见并答复",15,245);
+            CrossLinks.Draw(g,1,62,DraftTop,83,231,false,true);
+            CrossLinks.Draw(g,1,DraftTop+50,ReviewTop,83,231,true,true);
+            CrossLinks.Draw(g,1,ReviewTop+50,AnswerTop,83,231,true,false);
+            Node(g,"Codex","独立出稿",15,DraftTop,true);
+            Node(g,"反重力","独立出稿",163,DraftTop,true);
+            Node(g,"Codex","审查反重力的稿件",15,ReviewTop,true);
+            Node(g,"反重力","审查 Codex 的稿件",163,ReviewTop,true);
+            Node(g,lead,"汇总双方意见并答复",15,AnswerTop);
         }else{
             var actors=new[]{new[]{lead},new[]{lead,peer,lead},new[]{peer,lead,peer,lead}}[Mode];
             var steps=new[]{new[]{"直接答复"},new[]{"准备方案","检查方案和证据","核实意见并答复"},

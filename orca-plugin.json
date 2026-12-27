@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "dual-review",
   "name": "双 AI 审查",
-  "version": "1.3.0-beta.1",
+  "version": "1.3.0-beta.2",
   "description": "Codex 与反重力双 AI 审查，支持 macOS 和 Windows 测试版。悬停预览三种模式，按需开启，实时跟踪进度。",
   "engines": {
     "orca": ">=1.4.300"
