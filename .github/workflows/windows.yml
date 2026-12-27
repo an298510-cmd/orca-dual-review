@@ -31,7 +31,7 @@ jobs:
         run: |
           $framework = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319"
           'class Entry { static void Main() { AnchorTests.Run(); } }' | Set-Content "$env:RUNNER_TEMP\Entry.cs"
-          & "$framework\csc.exe" /nologo /codepage:65001 /langversion:5 /out:"$env:RUNNER_TEMP\AnchorTest.exe" /lib:"$framework\WPF" /r:WindowsBase.dll /r:System.Drawing.dll /r:UIAutomationClient.dll /r:UIAutomationTypes.dll src/windows/Anchor.cs src/windows/Modes.cs tests/AnchorTests.cs "$env:RUNNER_TEMP\Entry.cs"
+          & "$framework\csc.exe" /nologo /codepage:65001 /langversion:5 /out:"$env:RUNNER_TEMP\AnchorTest.exe" /lib:"$framework\WPF" /r:WindowsBase.dll /r:System.Drawing.dll /r:UIAutomationClient.dll /r:UIAutomationTypes.dll "$pwd\src\windows\Anchor.cs" "$pwd\src\windows\Modes.cs" "$pwd\tests\AnchorTests.cs" "$env:RUNNER_TEMP\Entry.cs"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP\AnchorTest.exe"
       - name: Compile real Windows helper and exercise its UI and IPC without models

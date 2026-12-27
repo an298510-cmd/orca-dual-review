@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import sysconfig
@@ -127,6 +128,13 @@ def cleanup(tmp):
     for delay in (.02, .04, .08, .16, .32, None):
         try:
             tmp.cleanup()
+            # Early Python releases detach the finalizer on the first call,
+            # even on failure. Later cleanup() calls may become a no-op.
+            try:
+                os.lstat(tmp.name)
+            except FileNotFoundError:
+                return
+            shutil.rmtree(tmp.name)
             return
         except OSError as error:
             if delay is None or getattr(error, "winerror", None) not in (5, 32, 33):

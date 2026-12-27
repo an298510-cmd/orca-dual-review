@@ -144,10 +144,13 @@ class WindowsFixtures(unittest.TestCase):
         busy = PermissionError()
         busy.winerror = 32
         tmp = Mock()
+        tmp.name = self.root / "detached"
+        tmp.name.mkdir()
         with patch.object(w.time, "sleep"):
             tmp.cleanup.side_effect = [busy, busy, None]
             w.cleanup(tmp)
             self.assertEqual(tmp.cleanup.call_count, 3)
+            self.assertFalse(tmp.name.exists())
             tmp.cleanup.side_effect = busy
             self.assertRaises(PermissionError, w.cleanup, tmp)
             self.assertEqual(tmp.cleanup.call_count, 9)
