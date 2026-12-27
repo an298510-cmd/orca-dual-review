@@ -1,10 +1,10 @@
-# 双 AI 审查 · Orca Dual Review
+# Orca Dual Review · 双 AI 审查
 
 在 Orca 输入框旁选择审查模式，让 Codex 和 Antigravity（反重力）协作，或各自出稿后交换意见。当前聊天里的助手负责核实结论并答复。
 
 **macOS · Windows 公开测试 · Orca ≥ 1.4.300 · 中文界面 · MIT**
 
-[下载双平台测试版 v1.3.0-beta.2](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2) · [Mac 稳定版 v1.2.1](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.2.1) · [安装](#安装) · [权限与隐私](#权限与隐私)
+[下载双平台测试版 v1.3.0-beta.2](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2) · [Mac 稳定版 v1.2.4](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.2.4) · [安装](#安装) · [权限与隐私](#权限与隐私)
 
 ![双审模式选择与交叉会审流程，使用虚构的订单重复提交案例](assets/overview.png)
 
