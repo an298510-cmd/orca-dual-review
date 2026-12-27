@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
   "id": "dual-review",
-  "name": "双 AI 审查",
-  "version": "1.2.1",
-  "description": "适用于 macOS 的 Codex 与反重力双 AI 审查。单轮协作、两轮复核或独立出稿后交叉互审，在输入框旁跟踪进度。",
+  "name": "Orca Dual Review",
+  "version": "1.2.4",
+  "description": "Codex 与反重力双 AI 审查。悬停预览三种协作流程，实时跟踪交叉互审。macOS 正式版，Windows 测试版见 GitHub。",
   "engines": {
     "orca": ">=1.4.300"
   },

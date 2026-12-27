@@ -1,12 +1,16 @@
-# 双 AI 审查 · Orca Dual Review
+# Orca Dual Review · 双 AI 审查
 
-在 macOS 的 Orca 输入框旁，让 Codex 和 Antigravity（反重力）为同一个问题独立出稿、交换意见。需要时只开启一轮，原聊天里的助手负责汇总。
+在 Orca 输入框旁，让 Codex 和 Antigravity（反重力）为同一个问题独立出稿、交换意见。需要时只开启一轮，原聊天里的助手负责汇总。
 
-**macOS · Orca ≥ 1.4.300 · 中文界面 · MIT**　[安装](#安装) · [权限与隐私](#权限与隐私) · [故障排查](#故障排查)
+**macOS 稳定版 · Orca ≥ 1.4.300 · 中文界面 · MIT**　[安装](#安装) · [权限与隐私](#权限与隐私) · [故障排查](#故障排查)
 
 ![双审模式选择与交叉会审流程，使用虚构的订单重复提交案例](assets/overview.png)
 
+本页介绍 Mac 稳定版。Windows 用户请下载 [Windows 公测版及安装说明](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2)。
+
 ## 选择审查方式
+
+在「双审」菜单中悬停约 0.2 秒即可预览流程，移开后收起。蓝线跟随 Codex 的稿件，青绿线跟随反重力的稿件。点击才切换模式，预览不调用模型。
 
 | 模式 | 工作顺序 | 适合什么任务 | 额外模型调用 |
 | --- | --- | --- | --- |
@@ -30,7 +34,7 @@ https://github.com/an298510-cmd/orca-dual-review
 也可通过 Orca CLI 查看本版本的安装与审批提示。
 
 ```sh
-orca plugin install an298510-cmd/orca-dual-review@v1.2.1
+orca plugin install an298510-cmd/orca-dual-review@v1.2.4
 ```
 
 4. 如果状态栏提示「双审权限」，在 macOS **系统设置 → 隐私与安全性 → 辅助功能** 中核对 Orca 的授权。插件依靠这项权限将按钮对齐到输入框。

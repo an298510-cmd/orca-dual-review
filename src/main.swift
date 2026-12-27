@@ -26,7 +26,7 @@ final class DualApp:NSObject,NSApplicationDelegate {
     }
     func dismiss(){
         closeFlow()
-        popup.orderOut(nil)
+        picker.clearHover();popup.orderOut(nil)
         chip.open=false;chip.hover=false;chip.needsDisplay=true
     }
     func disappear(){
@@ -108,6 +108,7 @@ final class DualApp:NSObject,NSApplicationDelegate {
         popup.setFrame(frameFor(popup),display:true);popup.orderFrontRegardless()
     }
     func choose(_ m:Choice){
+        picker.clearHover()
         guard !checking,let a=anchor,let actual=locator.find(fresh:true),same(a.editor,actual.editor),actual.lead==a.lead else{dismiss();return}
         checking=true;defer{checking=false}
         if let error=selectMode(m,at:actual){
