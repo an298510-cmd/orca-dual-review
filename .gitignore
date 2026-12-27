@@ -1,0 +1,15 @@
+.DS_Store
+*.pyc
+__pycache__/
+*.log
+*.db
+*.db-*
+*.sqlite*
+*.env
+.env*
+.venv/
+runs/
+bin/
+dist/
+*.zip
+OrcaDualReview

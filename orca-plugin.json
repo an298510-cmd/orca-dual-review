@@ -1,0 +1,43 @@
+{
+  "manifestVersion": 2,
+  "id": "dual-review",
+  "name": "双 AI 审查",
+  "version": "1.2.1",
+  "description": "适用于 macOS 的 Codex 与反重力双 AI 审查。单轮协作、两轮复核或独立出稿后交叉互审，在输入框旁跟踪进度。",
+  "engines": {
+    "orca": ">=1.4.300"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "worker.mjs",
+  "capabilities": [],
+  "contributes": {
+    "commands": [
+      {
+        "id": "dualReview.show",
+        "title": "双 AI 审查 · 查看本机审查进度"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "review",
+        "alignment": "right",
+        "icon": "layers",
+        "text": "双审",
+        "command": "dualReview.show",
+        "tooltip": "查看双 AI 审查进度"
+      }
+    ]
+  },
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/overview.png",
+    "alt": "双审模式选择器与 Codex、反重力交叉会审的双列流程图"
+  },
+  "author": {
+    "name": "an298510-cmd",
+    "url": "https://github.com/an298510-cmd"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/an298510-cmd/orca-dual-review"
+}
