@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import engines as e
 
 
+@unittest.skipIf(os.name == "nt", "macOS installation layout and POSIX ownership")
 class LocatorTest(unittest.TestCase):
     """Real file metadata in a synthetic installation. Never execute a fixture."""
 
@@ -131,7 +132,7 @@ class EnginesTest(unittest.TestCase):
                 timer.join()
 
     def exchange(self, script, provider="codex", body=b"review", timeout=5):
-        command = [sys.executable, "-B", "-I", "-c", "import os,sys,time,json\n" + script]
+        command = [sys.executable, "-B", "-I", "-X", "utf8", "-c", "import os,sys,time,json\n" + script]
         with patch.object(e, "_prepare", return_value=(command, body)):
             return e.run_review(provider, "example", timeout)
 
@@ -143,6 +144,7 @@ class EnginesTest(unittest.TestCase):
                     e.run_review(provider, text, t)
             start.assert_not_called()
 
+    @unittest.skipIf(os.name == "nt", "macOS sandbox command")
     def test_commands(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(
                 e, "_find_cli", side_effect=lambda p: Path(tmp) / p), patch.object(

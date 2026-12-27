@@ -1,7 +1,6 @@
 """Opt-in independent and cross-review bridge. Only accepts the current, visibly marked Orca turn."""
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -16,16 +15,30 @@ import time
 import threading
 import unicodedata
 
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 SRC = Path(__file__).resolve().parent
 sys.path.insert(0, str(SRC))
 from engines import run_review, ReviewError
 
-DB = Path.home() / 'Library/Application Support/orca/agent-session-domain.db'
-RUNS = Path.home() / '.local/share/orca-duo/runs'
+WIN_COMMAND = r'& "$env:LOCALAPPDATA\OrcaDualReview\review.exe"'
+if os.name == 'nt':
+    from win_engines import folders
+    DB = folders()['roaming'] / 'orca/agent-session-domain.db'
+    RUNS = folders()['local'] / 'OrcaDualReview/runs'
+    COMMAND = WIN_COMMAND
+    INTRO = '请先在 PowerShell 运行 '
+else:
+    DB = Path.home() / 'Library/Application Support/orca/agent-session-domain.db'
+    RUNS = Path.home() / '.local/share/orca-duo/runs'
+    COMMAND = '~/.local/share/orca-duo/双审'
+    INTRO = '请先运行 '
 UUID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', re.I)
-MARKS = {'【双人协作，请先运行 ~/.local/share/orca-duo/双审】': 'pair',
-         '【深度会审，请先运行 ~/.local/share/orca-duo/双审】': 'deep',
-         '【交叉会审，请先运行 ~/.local/share/orca-duo/双审】': 'cross'}
+MARKS = {'【' + label + '，' + INTRO + COMMAND + '】': mode
+         for label, mode in [('双人协作','pair'), ('深度会审','deep'), ('交叉会审','cross')]}
 PROVIDERS = {'codex': ('codex', 'agy'), 'antigravity': ('agy', 'codex')}
 NAMES = {'codex': 'Codex', 'agy': '反重力'}
 TIMEOUT = 160
@@ -70,7 +83,7 @@ SENSITIVE = re.compile(r"""
     |(?:https?|socks5|ssh|postgresql|mysql|redis)://[^\s/@]+:[^\s/@]+@
     |[?&](?:sig|signature|key|auth|access_token|x-amz-signature)=\S+
     |data:[^\s,]{0,160};base64,|[a-z0-9+/=]{512,}
-    |agent-session-attachments/|\.gemini-task/_attachments/|ORCA_AGENT_SESSION_ID
+    |agent-session-attachments[\\/]|\.gemini-task[\\/]_attachments[\\/]|ORCA_AGENT_SESSION_ID
     |\[Conversation\s+context\s+carried\s+over|\[End\s+of\s+prior\s+conversation
     |[\x00-\x08\x0b\x0c\x0e-\x1f]
 """, re.I | re.X)
@@ -154,6 +167,31 @@ def validate(text):
 @contextlib.contextmanager
 def locked():
     RUNS.mkdir(mode=0o700, exist_ok=True)
+    if os.name == 'nt':
+        for item in (RUNS.parent, RUNS):
+            if item.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise OSError('审查目录不能为链接。')
+        lock = RUNS / '.lock'
+        with open(lock, 'a+b') as handle:
+            info = lock.lstat()
+            if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT or info.st_nlink != 1:
+                raise Refuse('无法安全锁定双审目录。')
+            # Lock byte zero (permitted beyond EOF), with a bounded wait.
+            handle.seek(0)
+            for attempt in range(101):
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if attempt == 100:
+                        raise Refuse('双审目录正忙，请稍后重试。') from None
+                    time.sleep(.03)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        return
     fd = os.open(RUNS, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
     try:
         info = os.fstat(fd)
@@ -171,6 +209,10 @@ def read(meta):
         raise Refuse('审查记录路径异常。')
     if not path.exists():
         return None
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 262144 or (
+            os.name == 'nt' and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise Refuse('审查记录路径异常。')
     run = json.loads(path.read_text(encoding='utf-8'))
     if any(run.get(k) != v for k, v in meta.items()):
         raise Refuse('轮次、内容或提供方已变化，停止原审查。')
@@ -181,18 +223,27 @@ def write(run, state, **fields):
     now = float(time.time())
     run.setdefault('times', {}).setdefault(state, now)
     run.update(fields, state=state, updated=now)
-    with tempfile.NamedTemporaryFile('w', dir=RUNS, prefix='.review-', delete=False,
-                                     encoding='utf-8') as tmp:
-        name = tmp.name
-        try:
-            os.fchmod(tmp.fileno(), 0o600)
+    tmp = tempfile.NamedTemporaryFile('w', dir=RUNS, prefix='.review-', delete=False,
+                                      encoding='utf-8')
+    try:
+        with tmp:
+            if os.name != 'nt':
+                os.fchmod(tmp.fileno(), 0o600)
             json.dump(run, tmp, ensure_ascii=False)
             tmp.flush()
             os.fsync(tmp.fileno())
-            os.replace(name, RUNS / (run['id'] + '.json'))
-        finally:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(name)
+        # Windows needs all non-shared handles closed before replacement.
+        for attempt in range(10):
+            try:
+                os.replace(tmp.name, RUNS / (run['id'] + '.json'))
+                break
+            except PermissionError:
+                if os.name != 'nt' or attempt == 9:
+                    raise
+                time.sleep(.025)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp.name)
 
 
 def build_prompt(request, evidence):
@@ -395,7 +446,9 @@ class CrossRun:
         previous = {}
         try:
             if threading.current_thread() is threading.main_thread():
-                for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal,'SIGHUP',None)):
+                    if sig is None:
+                        continue
                     previous[sig] = signal.signal(sig, self.interrupt)
             with ThreadPoolExecutor(max_workers=2, thread_name_prefix='dual-review') as executor:
                 try:
@@ -446,9 +499,12 @@ def guidance(run):
                      '只向用户回复一份综合结论，注明尚未解决的分歧和验证局限。')
     else:
         lines.append('请按用户授权独立完成本轮任务，执行后、最终回复前必须运行 '
-                     f"`~/.local/share/orca-duo/双审 核对 {run['id']}`，通过标准输入提供最小去敏材料"
+                     f"`{COMMAND} 核对 {run['id']}`，通过标准输入提供最小去敏材料"
                      '（方案、变更范围、验证证据、分歧和疑点）。禁止输入附件、历史、原始日志、'
                      '凭据及无关信息。只核对一次。若核对失败，请明确说明，不能宣称审查通过。')
+        if os.name == 'nt':
+            lines.append('请用 PowerShell 7 的 UTF-8 管道传递材料。Windows PowerShell 5.1 请先在当前进程设置 '
+                         '$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)。')
     return '\n'.join(lines)
 
 
@@ -513,6 +569,8 @@ def review(args, stdin):
         if stdin.isatty():
             raise Refuse('请用标准输入提供去敏材料。')
         evidence = stdin.read(MAX_TEXT+1)
+        if os.name == 'nt' and evidence.startswith('\ufeff'):
+            evidence = evidence[1:]
         if len(evidence) > MAX_TEXT:
             raise Refuse('核对材料过长，请精简。')
         evidence = evidence.strip()

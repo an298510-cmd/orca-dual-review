@@ -3,7 +3,7 @@ let accent=NSColor.controlAccentColor
 let darkBlue=NSColor(srgbRed:0.24,green:0.34,blue:0.87,alpha:1)
 let deepColor=NSColor(srgbRed:0.01,green:0.49,blue:0.43,alpha:1)
 func ink(_ mode:Choice)->NSColor {
-    let dark=NSApp.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+    let dark=NSAppearance.currentDrawing().bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
     if mode == .normal{return .secondaryLabelColor}
     if mode == .cross{return dark ? .systemPurple : NSColor(srgbRed:0.47,green:0.26,blue:0.73,alpha:1)}
     if mode == .deep{return dark ? .systemTeal : deepColor}
@@ -80,6 +80,9 @@ class Sheet:NSView {
 }
 final class Row: Touch {
     var mode=Choice.normal, selected=false, desc=""
+    var preview:((Row)->Void)?
+    override func mouseEntered(with event:NSEvent){super.mouseEntered(with:event);preview?(self)}
+    override func mouseExited(with event:NSEvent){super.mouseExited(with:event);preview?(self)}
     override func draw(_ dirtyRect:NSRect) {
         let t=ink(mode)
         if selected || hover || isHighlighted {
@@ -103,12 +106,21 @@ final class Picker:Sheet {
     var lead="Codex",peer="反重力",explanation="",warn=false
     var pick:((Choice)->Void)?, history:(()->Void)?
     var rows=[Row]()
+    let preview=HoverPreview()
+    func clearHover(){
+        preview.hide()
+        for row in rows {row.hover=false;row.needsDisplay=true}
+    }
     var live=""{didSet{if live != oldValue{needsDisplay=true}}}
     override init(frame:NSRect){
         super.init(frame:frame)
         for m in Choice.allCases{
             let row=Row(frame:CGRect(x:7,y:39+CGFloat(m.rawValue)*53,width:frame.width-14,height:51))
             row.mode=m;row.setAccessibilityLabel(m.name);row.onTap={[weak self] in self?.pick?(m)}
+            row.preview={[weak self] row in
+                guard let picker=self else{return}
+                picker.preview.track(row,picker)
+            }
             rows.append(row);addSubview(row)
         }
         let last=ActionLink(frame:CGRect(x:frame.width-72,y:frame.height-31,width:65,height:26))
@@ -161,4 +173,101 @@ func reportText(_ raw:String)->NSAttributedString {
     }
     if out.length>0{out.deleteCharacters(in:NSRange(location:out.length-1,length:1))}
     return out
+}
+
+// This view only knows the two display names. It has no session or draft access.
+final class Workflow:Sheet {
+    var mode=Choice.normal
+    var lead="Codex",peer="反重力"
+    var height:CGFloat { [148,244,292,302][mode.rawValue] }
+    func label(_ s:String,_ x:CGFloat,_ y:CGFloat,_ w:CGFloat,_ color:NSColor,_ size:CGFloat=12,_ weight:NSFont.Weight = .medium){
+        let p=NSMutableParagraphStyle();p.alignment = .center
+        (s as NSString).draw(in:CGRect(x:x,y:y,width:w,height:22),withAttributes:[.font:NSFont.systemFont(ofSize:size,weight:weight),.foregroundColor:color,.paragraphStyle:p])
+    }
+    func link(_ a:CGPoint,_ b:CGPoint){
+        let c=NSColor.secondaryLabelColor.withAlphaComponent(0.6)
+        let line=NSBezierPath(); line.move(to:a);line.line(to:b)
+        let angle=atan2(b.y-a.y,b.x-a.x)
+        for delta:CGFloat in [-0.6,0.6] {
+            line.move(to:b);line.line(to:CGPoint(x:b.x-5*cos(angle+delta),y:b.y-5*sin(angle+delta)))
+        }
+        line.lineWidth=1.15;line.lineCapStyle = .round;c.setStroke();line.stroke()
+    }
+    func card(_ actor:String,_ action:String,_ y:CGFloat,_ x:CGFloat=14,_ width:CGFloat=250){
+        let c=actor=="Codex" ? ink(.pair):ink(.deep)
+        let narrow=width<180
+        pill(CGRect(x:x,y:y,width:width,height:narrow ? 49:33),c.withAlphaComponent(0.065),7,c.withAlphaComponent(0.24))
+        if narrow {
+            label(actor,x,y+5,width,c,12,.semibold); label(action,x,y+25,width,.labelColor,11.5)
+        }else{
+            text(actor,x+13,y+8,12.5,c,.semibold)
+            text(action,x+82,y+8,12.5,.labelColor,.medium)
+        }
+    }
+    override func draw(_ d:NSRect){
+        super.draw(d)
+        let color=ink(mode)
+        symbol(mode.icon,23,21,13,color)
+        text(mode.name,40,12,13,.labelColor,.semibold)
+        text("流程预览",208,13,11,.secondaryLabelColor)
+        label("你提交问题",14,42,250,.secondaryLabelColor,11.5)
+        let center:CGFloat=139
+        if mode == .cross {
+            for x:CGFloat in [74,204] {
+                link(CGPoint(x:center,y:60),CGPoint(x:x,y:77))
+                link(CGPoint(x:x,y:131),CGPoint(x:278-x,y:158))
+                link(CGPoint(x:x,y:212),CGPoint(x:x<139 ? 131:147,y:230))
+            }
+            card("Codex","独立出稿",80,14,120)
+            card("反重力","独立出稿",80,144,120)
+            card("Codex","审查反重力的稿件",161,14,120)
+            card("反重力","审查 Codex 的稿件",161,144,120)
+            card(lead,"汇总双方意见并答复",234)
+            label("双方各调用 2 次",14,bounds.height-28,250,.secondaryLabelColor,11)
+        }else{
+            let stages=[[(lead,"直接答复")],[(lead,"准备方案"),(peer,"检查方案和证据"),(lead,"核实意见并答复")],
+                        [(peer,"独立分析"),(lead,"准备方案"),(peer,"第二轮复核"),(lead,"核实意见并答复")]][mode.rawValue]
+            for (i,step) in stages.enumerated(){
+                let y=CGFloat(i)*48+76
+                link(CGPoint(x:center,y:y-13),CGPoint(x:center,y:y-3))
+                card(step.0,step.1,y)
+            }
+            label(["不额外调用模型","额外调用 1 次","额外调用 2 次"][mode.rawValue],14,bounds.height-28,250,.secondaryLabelColor,11)
+        }
+    }
+}
+
+final class HoverPreview {
+    let view=Workflow(frame:CGRect(x:0,y:0,width:278,height:286))
+    lazy var panel:FloatWindow={
+        let p=FloatWindow(view,shadow:true)
+        p.ignoresMouseEvents=true
+        return p
+    }()
+    private var waiting:DispatchWorkItem?
+    func hide(){
+        waiting?.cancel();waiting=nil
+        if panel.isVisible{panel.orderOut(nil)}
+    }
+    func track(_ row:Row,_ picker:Picker){
+        let visible=panel.isVisible
+        hide()
+        guard row.hover else{return}
+        let task=DispatchWorkItem{[weak self,weak row,weak picker] in
+            guard let o=self, let row=row, let picker=picker, row.hover,
+                  let menu=picker.window, menu.isVisible, let screen=menu.screen?.visibleFrame,
+                  row.bounds.contains(row.convert(menu.convertPoint(fromScreen:NSEvent.mouseLocation),from:nil)) else{return}
+            let v=o.view
+            v.lead=picker.lead;v.peer=picker.peer;v.mode=row.mode
+            let f=menu.frame, w:CGFloat=278,h=v.height
+            let y=max(screen.minY+5,min(f.maxY-h,screen.maxY-h-5))
+            let options=[CGPoint(x:f.maxX+7,y:y),CGPoint(x:f.minX-w-7,y:y),
+                         CGPoint(x:f.midX-w/2,y:f.maxY+7),CGPoint(x:f.midX-w/2,y:f.minY-h-7)]
+            guard let origin=options.first(where:{screen.contains(CGRect(origin:$0,size:CGSize(width:w,height:h)))}) else{return}
+            o.panel.setFrame(CGRect(origin:origin,size:CGSize(width:w,height:h)),display:true)
+            v.needsDisplay=true;o.panel.orderFrontRegardless()
+        }
+        waiting=task
+        DispatchQueue.main.asyncAfter(deadline:.now()+(visible ? 0.05:0.18),execute:task)
+    }
 }

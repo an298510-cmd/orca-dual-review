@@ -18,8 +18,8 @@ with patch.dict(sys.modules, {'engines': types.SimpleNamespace(
     import review as app
 
 SID = '12345678-1234-1234-1234-1234567890ab'
-PAIR = '【双人协作，请先运行 ~/.local/share/orca-duo/双审】 '
-DEEP = '【深度会审，请先运行 ~/.local/share/orca-duo/双审】 '
+PAIR = next(k for k,v in app.MARKS.items() if v == 'pair') + ' '
+DEEP = next(k for k,v in app.MARKS.items() if v == 'deep') + ' '
 QUESTION = '比较日志统计的两种算法'
 PROOF = '方案仅按分钟计数；测试输出一致。'
 DDL = """
@@ -82,9 +82,13 @@ class Bridge(unittest.TestCase):
     def load(self):
         records = list(self.runs.glob('*.json'))
         self.assertEqual(len(records), 1)
-        self.assertEqual(stat.S_IMODE(records[0].stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(self.runs.stat().st_mode), 0o700)
-        raw = records[0].read_text()
+        if os.name == 'nt':
+            self.assertEqual(records[0].stat().st_nlink, 1)
+            self.assertFalse(self.runs.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        else:
+            self.assertEqual(stat.S_IMODE(records[0].stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(self.runs.stat().st_mode), 0o700)
+        raw = records[0].read_text(encoding='utf-8')
         for private in (SID, QUESTION, PROOF, '旧工作内容', '无关工具输出', '附件私密文字', '隐私思考'):
             self.assertNotIn(private, raw)
         run = json.loads(raw)
@@ -255,7 +259,11 @@ class Bridge(unittest.TestCase):
         self.engine.assert_called_once()
 
     def test_reject_unsafe_cache(self):
-        self.runs.symlink_to(self.base)
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(self.base), str(self.runs))
+        else:
+            self.runs.symlink_to(self.base)
         self.assertRaises(OSError, self.start)
         self.engine.assert_not_called()
         self.assertEqual(list(self.base.glob('*.json')), [])

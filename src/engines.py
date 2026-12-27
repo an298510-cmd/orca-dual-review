@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import pwd
 import re
 import selectors
 import signal
@@ -19,8 +18,12 @@ class ReviewError(RuntimeError):
 # Never select a program from a project-controlled PATH, current directory,
 # plugin setting or shell profile. Orca launched from Finder may have no
 # Homebrew in PATH. Look up the account home independently of shell variables.
-_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
-_APPS = (Path("/Applications"), _HOME / "Applications")
+if os.name == "nt":
+    import win_engines
+else:
+    import pwd
+    _HOME = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+    _APPS = (Path("/Applications"), _HOME / "Applications")
 _PREFIXES = (Path("/opt/homebrew"), Path("/usr/local"))
 _SANDBOX = Path("/usr/bin/sandbox-exec")
 _BUNDLED = (
@@ -71,6 +74,8 @@ def _secure_directory(path):
 
 
 def _find_cli(provider):
+    if os.name == "nt":
+        return win_engines.find_cli(provider)
     if provider not in _MISSING:
         raise ReviewError("不支持该审查入口。")
     candidates = tuple(_locations(provider))
@@ -93,6 +98,8 @@ def _find_cli(provider):
 
 
 def _env():
+    if os.name == "nt":
+        return win_engines.environment()
     keep = ("LANG", "USER", "LOGNAME", "TZ", "LC_CTYPE", "__CF_USER_TEXT_ENCODING")
     env = {k: os.environ[k] for k in keep if k in os.environ}
     paths = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
@@ -118,12 +125,14 @@ def _prepare(provider, prompt, root, timeout):
         for feature in ("shell_tool", "apps", "plugins", "hooks", "multi_agent_v2", "shell_snapshot"):
             args.extend(("--disable", feature))
         return args + ["--json", "-"], text.encode("utf-8")
-    if not _SANDBOX.is_file() or not os.access(_SANDBOX, os.X_OK):
+    if os.name != "nt" and (not _SANDBOX.is_file() or not os.access(_SANDBOX, os.X_OK)):
         raise ReviewError("系统缺少 sandbox-exec，无法安全启动反重力 CLI。")
 
     # Keep the tool hook in the disposable, empty workspace only. The guard
     # also rejects tool events if a version of the CLI ignores project hooks.
     deny = r"""/usr/bin/printf '%s\n' '{"decision":"deny","reason":"text review only"}'"""
+    if os.name == "nt":
+        deny, settings = win_engines.agy_policy(root)
     hook = {"review-only": {"PreToolUse": [
         {"matcher": "*", "hooks": [{"type": "command", "command": deny}]}]}}
     (root / ".agents").mkdir(mode=0o700)
@@ -133,6 +142,9 @@ def _prepare(provider, prompt, root, timeout):
             "--print-timeout", str(timeout) + "s", "--log-file", str(root / "cli.log"),
             "--input-format", "stream-json", "--output-format", "stream-json"]
     message = {"event": "user", "message": {"content": text}}
+    body = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+    if os.name == "nt":
+        return args + ["--settings", json.dumps(settings)], body
     # Restrict changes under the user account even if the provider stops
     # honoring its own tool permissions. The vendor CLI needs its state dir.
     quote = lambda p: json.dumps(str(p), ensure_ascii=False)
@@ -141,7 +153,7 @@ def _prepare(provider, prompt, root, timeout):
               ') (subpath ' + quote(workspace) + ')) (allow file-write* (subpath ' +
               quote(_HOME / ".gemini/antigravity-cli") + ') (literal ' + quote(workspace / "cli.log") + '))')
     args = [str(_SANDBOX), "-p", policy] + args
-    return args, (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+    return args, body
 
 
 def _error(raw):
@@ -237,11 +249,40 @@ def _check_active(event):
         raise ReviewError("本轮交叉会审已停止。")
 
 
+class _Capture:
+    """Use identical framing, output limits and event checks on both systems."""
+
+    def __init__(self, provider):
+        self.reply = _Reply(provider)
+        self.incoming = bytearray()
+        self.diagnostic = bytearray()
+        self.count = 0
+
+    def accept(self, data, stderr):
+        self.count += len(data)
+        if self.count > _MAX_OUTPUT:
+            raise ReviewError("审查客户端输出超限，本次已停止。")
+        if stderr:
+            self.diagnostic.extend(data)
+            del self.diagnostic[:-8192]
+            return
+        self.incoming.extend(data)
+        while True:
+            pos = self.incoming.find(b"\n")
+            if pos < 0:
+                break
+            row = bytes(self.incoming[:pos])
+            del self.incoming[:pos+1]
+            self.reply.accept(row)
+
+    def finish(self, code):
+        if self.incoming:
+            self.reply.accept(bytes(self.incoming))
+        return self.reply.finish(code, self.diagnostic)
+
+
 def _exchange(proc, provider, body, deadline, cancel_event=None):
-    reply = _Reply(provider)
-    incoming = bytearray()
-    diagnostic = bytearray()
-    count = 0
+    capture = _Capture(provider)
     sent = 0
     with selectors.DefaultSelector() as sel:
         for stream in (proc.stdin, proc.stdout, proc.stderr):
@@ -271,23 +312,7 @@ def _exchange(proc, provider, body, deadline, cancel_event=None):
                 if not data:
                     sel.unregister(stream)
                     continue
-                count += len(data)
-                if count > _MAX_OUTPUT:
-                    raise ReviewError("审查客户端输出超限，本次已停止。")
-                if stream is proc.stderr:
-                    diagnostic.extend(data)
-                    del diagnostic[:-8192]
-                    continue
-                incoming.extend(data)
-                while True:
-                    pos = incoming.find(b"\n")
-                    if pos < 0:
-                        break
-                    row = bytes(incoming[:pos])
-                    del incoming[:pos+1]
-                    reply.accept(row)
-        if incoming:
-            reply.accept(bytes(incoming))
+                capture.accept(data, stream is proc.stderr)
         while True:
             _check_active(cancel_event)
             remaining = deadline - time.monotonic()
@@ -301,8 +326,8 @@ def _exchange(proc, provider, body, deadline, cancel_event=None):
                     raise
         _check_active(cancel_event)
         if sent != len(body):
-            raise ReviewError(_error(diagnostic))
-        return reply.finish(code, diagnostic)
+            raise ReviewError(_error(capture.diagnostic))
+        return capture.finish(code)
 
 
 def run_review(provider: str, prompt: str, timeout: int = 160, *, cancel_event=None) -> str:
@@ -318,10 +343,13 @@ def run_review(provider: str, prompt: str, timeout: int = 160, *, cancel_event=N
         deadline = time.monotonic() + timeout
         # Do not inherit a project-supplied TMPDIR or place the scratch
         # workspace under a repository with its own hooks and instructions.
-        with tempfile.TemporaryDirectory(prefix="orca-review-", dir="/tmp") as directory:
+        tempdir = win_engines.folders()["local"] if os.name == "nt" else "/tmp"
+        with tempfile.TemporaryDirectory(prefix="orca-review-", dir=tempdir) as directory:
             root = Path(directory)
             cmd, body = _prepare(provider, prompt, root, timeout)
             _check_active(cancel_event)
+            if os.name == "nt":
+                return win_engines.exchange(cmd, root, provider, body, deadline, cancel_event)
             proc = subprocess.Popen(cmd, cwd=directory, env=_env(), start_new_session=True,
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:

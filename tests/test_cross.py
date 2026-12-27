@@ -35,7 +35,7 @@ with patch.dict(sys.modules, engines=types.SimpleNamespace(
         suite = module('existing_bridge', QA / 'test_review.py')
 assert suite.app is app
 
-CROSS = '【交叉会审，请先运行 ~/.local/share/orca-duo/双审】 '
+CROSS = next(k for k,v in app.MARKS.items() if v == 'cross') + ' '
 QUESTION = suite.QUESTION
 DRAFTS = {'codex': 'Codex：方案甲，按分钟建立有序索引。', 'agy': '反重力：方案乙，保留累计计数。'}
 RESULTS = {'codex': '核对乙稿，建议校验事件去重。', 'agy': '核对甲稿，要处理跨时区记录。'}
