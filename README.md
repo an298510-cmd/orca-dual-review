@@ -6,7 +6,7 @@
 
 ![双审模式选择与交叉会审流程，使用虚构的订单重复提交案例](assets/overview.png)
 
-本页介绍 Mac 稳定版。Windows 用户请下载 [Windows 公测版及安装说明](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2)。
+下载 [Mac 稳定版 v1.2.6](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.2.6)。Windows 用户请下载 [Windows 公测版及安装说明](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2)。
 
 ## 选择审查方式
 
@@ -21,6 +21,23 @@
 
 调用次数按完整运行算，不含当前聊天。每次调用都使用你已登录的服务及其额度。插件本身免费。
 
+## 后台模型设置（macOS）
+
+从 **双审 → 模型设置** 打开面板。后台 Codex 默认请求 **Fast**，模型和推理强度默认跟随各自的命令行。主聊天沿用 Orca 输入框中的设置。
+
+- **切换速度**。在 Codex 的「运行速度」选「普通」或「Fast」，点「保存」。无需先指定模型。「恢复默认」并保存会重新开启 Fast。
+- **指定模型和推理强度**。首次选择时先点「刷新列表」，再分别选择 Codex 和反重力的模型及可用强度。部分模型只有固定档。刷新会调用本机 CLI 查询模型列表，可能联网，查询不附带聊天内容。
+- **查看本轮选择**。新一轮开始时固定设置，中途修改从下一轮生效。双人协作和深度会审只启动另一方，交叉会审会把两边的选择分别用于初稿和互审。流程图和历史记录展示请求的设置，旧记录保留原样。
+
+Fast 可能增加额度消耗。实际速度和可用档位由 CLI、模型和账号决定。若提示速度选项不可用，请改选「普通」并保存，或更新 CLI。
+
+<details>
+<summary>查看模式菜单和模型设置界面</summary>
+
+<img src="assets/model-menu.png" alt="双审菜单右上角的模型设置入口" width="316"> <img src="assets/model-settings.png" alt="后台 Codex 默认开启 Fast，反重力单独设置" width="374">
+
+</details>
+
 ## 安装
 
 1. 使用本机 macOS 版 Orca。首次启用会从源码编译界面，需要 Apple Command Line Tools、Swift 和系统 Python 3.9 或更新版本。缺少开发工具时可在终端运行 `xcode-select --install`。
@@ -34,7 +51,7 @@ https://github.com/an298510-cmd/orca-dual-review
 也可通过 Orca CLI 查看本版本的安装与审批提示。
 
 ```sh
-orca plugin install an298510-cmd/orca-dual-review@v1.2.4
+orca plugin install an298510-cmd/orca-dual-review@v1.2.6
 ```
 
 4. 如果状态栏提示「双审权限」，在 macOS **系统设置 → 隐私与安全性 → 辅助功能** 中核对 Orca 的授权。插件依靠这项权限将按钮对齐到输入框。
@@ -60,6 +77,7 @@ orca plugin install an298510-cmd/orca-dual-review@v1.2.4
 | 定位审查 | 以只读方式查询 Orca 本地会话数据库，匹配当前已送达的带标记消息和对应轮次。显示历史记录时也会核对相应的旧轮次。 |
 | 双人协作、深度会审 | 另一方收到本轮文字与主助手交付的精简材料。深度会审第一轮只收到本轮文字。 |
 | 交叉会审 | 两边先分别收到相同的文字问题。双方初稿齐备后，各自的新进程收到原问题和对方的稿件，不带作者标签。正文中的信息仍可能识别作者。 |
+| 模型设置（Mac） | 模型列表和选择保存在 `~/.local/share/orca-duo/` 下的 `model-catalog.json` 与 `model-settings.json`，不会修改全局 CLI 配置。 |
 | 本地存储 | `~/.local/share/orca-duo/` 保存编译缓存、命令入口与 `runs/` 审查记录，含时间、轮次定位信息、方案和复核结果。界面只列最近 15 轮，旧文件不会自动删除。 |
 
 两家模型服务会处理发送的文本。插件不自动转发整段旧聊天、原始附件或工具日志。敏感字段检测可能漏报，**请勿提交凭据、个人隐私或未经许可的项目资料**。模型 CLI 在临时目录运行，限制工具使用并检查响应事件。它们仍会联网，可能读取自己的配置或保留会话。复核意见基于提供的文字，实际执行与测试由主助手负责。
@@ -72,7 +90,7 @@ orca plugin install an298510-cmd/orca-dual-review@v1.2.4
 | 提示「双审环境」 | 检查 `xcrun swiftc --version` 和 `/usr/bin/python3 --version`，再点击状态栏重试。 |
 | 没有进度 | 确认草稿标记随文字发送，主助手允许执行本机命令。只选择模式或查看进度不会调用模型。 |
 | 轮次无法确认 | Orca 更改会话表或输入框结构后可能不兼容。插件会停止处理，避免把错误轮次发给另一方。 |
-| 超时或一方失败 | 每次模型调用限时约 160 秒。检查 CLI 登录、版本和额度。不会自动重发同一轮，也不会把单方回答标为会审成功。 |
+| 超时或一方失败 | 每次模型调用通常限时 160 秒。Mac 上显式选择高或更高的推理强度时，该次调用限时 480 秒。检查 CLI 登录、版本和额度。不会自动重发同一轮，也不会把单方回答标为会审成功。 |
 
 停用时请先完成正在进行的审查并移除未发送草稿中的标记。在 Orca 设置中停用或卸载插件。卸载后本地工作目录仍保留，如需彻底清理，可先备份并在 Finder 中移除 `~/.local/share/orca-duo/`。这不会清理模型服务自身的记录。
 
@@ -88,6 +106,8 @@ orca plugin test .
 /usr/bin/python3 -IB tests/test_review.py
 /usr/bin/python3 -IB tests/test_cross.py
 /usr/bin/python3 -IB tests/test_engines.py
+/usr/bin/python3 -IB tests/test_model_settings.py
+/usr/bin/python3 -IB tests/test_pin_models.py
 ```
 
 入口为 [worker.mjs](worker.mjs)。[runtime.mjs](runtime.mjs) 在本机编译 Swift，Python 负责轮次校验和调用两家 CLI。仓库不含编译好的程序、模型凭据或真实聊天。欢迎在 [Issues](https://github.com/an298510-cmd/orca-dual-review/issues) 中提交已去敏的复现步骤。

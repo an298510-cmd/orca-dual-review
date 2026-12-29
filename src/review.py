@@ -19,6 +19,7 @@ import unicodedata
 SRC = Path(__file__).resolve().parent
 sys.path.insert(0, str(SRC))
 from engines import run_review, ReviewError
+import model_settings
 
 DB = Path.home() / 'Library/Application Support/orca/agent-session-domain.db'
 RUNS = Path.home() / '.local/share/orca-duo/runs'
@@ -29,6 +30,8 @@ MARKS = {'【双人协作，请先运行 ~/.local/share/orca-duo/双审】': 'pa
 PROVIDERS = {'codex': ('codex', 'agy'), 'antigravity': ('agy', 'codex')}
 NAMES = {'codex': 'Codex', 'agy': '反重力'}
 TIMEOUT = 160
+LONG_TIMEOUT = 480
+LONG_EFFORTS = ('high', 'xhigh', 'max', 'ultra')
 MAX_TEXT = 12000
 # Select the most recent delivered prompt *first*, before looking for our prefix.
 # A newer plain turn must never fall through to a previous marked one.
@@ -78,6 +81,45 @@ SENSITIVE = re.compile(r"""
 
 class Refuse(Exception):
     """Safe, fixed UI-facing text. Do not interpolate raw errors or content."""
+
+
+def step_timeout(choice):
+    return LONG_TIMEOUT if choice.get('effort') in LONG_EFFORTS else TIMEOUT
+
+
+def round_timeout(run):
+    # Bound even a hand-edited record to one of the app's two deadlines.
+    return LONG_TIMEOUT if run.get('stepTimeout') == LONG_TIMEOUT else TIMEOUT
+
+
+def freeze_models(run):
+    # Only pin the CLIs the bridge will start. The lead's Orca model is
+    # controlled separately by the current conversation.
+    providers = ('codex', 'agy') if run['mode'] == 'cross' else (run['reviewer'],)
+    try:
+        choices = model_settings.freeze(providers)
+    except model_settings.SettingsError as err:
+        raise Refuse(str(err)) from None
+    run['models'] = choices
+    run['stepTimeout'] = max(step_timeout(choice) for choice in choices.values())
+
+
+def review_step(run, provider, prompt, **options):
+    # No settings reads after the initial claim. Runs started before this
+    # feature have no snapshot and retain the previous CLI defaults.
+    timeout = TIMEOUT
+    if 'models' in run:
+        models = run['models']
+        if not isinstance(models, dict) or not isinstance(models.get(provider), dict):
+            raise Refuse('本轮模型设置不完整，已停止审查。')
+        choice = models[provider]
+        try:
+            if model_settings.cli_args(provider, choice):
+                options['selection'] = choice
+        except model_settings.SettingsError as err:
+            raise Refuse(str(err)) from None
+        timeout = step_timeout(choice)
+    return run_review(provider, prompt, timeout=timeout, **options)
 
 
 def digest(*parts):
@@ -302,6 +344,8 @@ def cross_error(err):
         if str(err).startswith(('未找到可信的 ', '系统缺少 sandbox-exec', '审查客户端版本不兼容')):
             return str(err)
         for term, reason in (('额度', '额度不足或请求过于频繁。'), ('登录', '审查方登录失效。'),
+                             ('速度选项', 'Codex 速度选项不可用，请在双审模型设置中选择普通速度或更换模型。'),
+                             ('模型', '所选模型或推理强度不可用，请在双审设置中重新选择。'),
                              ('工具', '审查方尝试使用工具，已中止。'), ('取消', '交叉会审已取消。')):
             if term in str(err):
                 return reason
@@ -360,7 +404,7 @@ class CrossRun:
             if not self.update(key=key):
                 return
             try:
-                output = run_review(provider, prompt, timeout=TIMEOUT, cancel_event=self.cancel)
+                output = review_step(self.run, provider, prompt, cancel_event=self.cancel)
             finally:
                 end = float(time.time())
             if self.cancel.is_set():
@@ -376,7 +420,7 @@ class CrossRun:
         for provider, other in (('codex', 'agy'), ('agy', 'codex')):
             peer = sealed[other] if sealed else None
             pending.add(executor.submit(self.invoke, provider, provider+suffix, peer))
-        deadline = time.monotonic() + TIMEOUT + 5
+        deadline = time.monotonic() + round_timeout(self.run) + 5
         while pending:
             done, pending = wait(pending, timeout=_CROSS_POLL, return_when=FIRST_COMPLETED)
             for future in done:
@@ -483,6 +527,7 @@ def review(args, stdin):
                     cross_validate(request)
                 else:
                     validate(request)
+                freeze_models(run)
             except Refuse as err:
                 write(run, 'error', error=str(err))
                 raise
@@ -495,7 +540,7 @@ def review(args, stdin):
         elif run['state'] == 'error':
             raise Refuse('上一调用已失败，不重复发送。' + run['error'])
         elif run['state'] in ('checking', 'analyzing', 'drafting', 'crosschecking'):
-            if time.time() - run['updated'] > TIMEOUT + 90:
+            if time.time() - run['updated'] > round_timeout(run) + 90:
                 write(run, 'error', error='调用可能中断，结果未知，不重复发送。')
                 raise Refuse(run['error'])
             raise Refuse('本轮审查进行中，请等待，不重复发送。')
@@ -538,7 +583,7 @@ def review(args, stdin):
         prompt = build_prompt(request, evidence)
         validate(request)
         ensure_current(meta)
-        result = run_review(meta['reviewer'], prompt, timeout=TIMEOUT)
+        result = review_step(run, meta['reviewer'], prompt)
         answer = safe_report(result, request, evidence)
         with locked():
             ensure_current(meta)

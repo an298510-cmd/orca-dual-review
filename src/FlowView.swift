@@ -23,6 +23,85 @@ private func rightText(_ title:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,_ c
     let w=ceil((title as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:size,weight:weight)]).width)
     text(title,x-w,y,size,c,weight,w+2)
 }
+// Retain the request made at the time, including explicit CLI defaults.
+// The assistant performing the final synthesis uses the main chat settings.
+private struct ModelStrip {
+    struct Entry {
+        let actor:String,model:String,effort:String
+        let fast:Bool?
+        var full:String {
+            let speed=fast.map{$0 ? " · 已请求 Fast":" · 普通速度"} ?? ""
+            return actor+" "+model+(effort.isEmpty ? "":" · 推理强度"+effort)+speed
+        }
+        func fitted(_ limit:CGFloat)->(String,CGFloat,CGFloat) {
+            // Keep the identifying suffix visible in the narrow history rows.
+            let short=model.replacingOccurrences(of:"Orchestrator (",with:"编排 (")
+                .replacingOccurrences(of:"Gemini ",with:"").replacingOccurrences(of:"Claude ",with:"")
+            for name in [model,short] {
+                for size:CGFloat in [11,10.5,10] {
+                    let w=ceil((name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:size)]).width)
+                    if w<=limit{return (name,size,w)}
+                }
+            }
+            return (short,10,limit)
+        }
+    }
+    let entries:[Entry]
+    init(_ run:Run?) {
+        guard let run=run,let snapshot=run.models else{entries=[];return}
+        entries=(run.isCross ? ["codex","agy"]:[run.reviewer]).compactMap{key in
+            guard let item=snapshot[key] else{return nil}
+            return Entry(actor:key=="codex" ? "Codex":"反重力",model:item.displayName,effort:item.strength(key),
+                         fast:key=="codex" ? item.fast:nil)
+        }
+    }
+    var height:CGFloat {entries.isEmpty ? 0:27}
+    var description:String? {
+        entries.isEmpty ? nil : "本轮后台模型设置\n"+entries.map{$0.full}.joined(separator:"\n")
+    }
+    func draw(_ rect:NSRect) {
+        guard !entries.isEmpty else{return}
+        let y=rect.minY
+        text("后台",rect.minX,y+3,11,.secondaryLabelColor,.medium,26)
+        let w=floor((rect.width-30-6*CGFloat(entries.count-1))/CGFloat(entries.count))
+        for (i,e) in entries.enumerated() {
+            let c=actorTone(e.actor),x=rect.minX+30+CGFloat(i)*(w+6)
+            let compact=e.fast != nil && entries.count>1
+            // A narrow standard-speed badge needs two full characters in place of a bolt.
+            let small=compact && e.fast==false
+            let font:CGFloat=small ? 10:11
+            let inset:CGFloat=small ? 41:compact ? 45:48
+            let pad:CGFloat=small ? 5:7
+            let effort:CGFloat=e.effort.isEmpty ? 0:CGFloat(e.effort.count)*font+(compact ? 5:8)
+            let room=w-inset-pad-effort
+            let bolt=e.fast==true && e.fitted(room).2+29>room
+            let speed:CGFloat=e.fast==nil ? 0:bolt ? 13:small ? 25:29
+            let (title,size,name)=e.fitted(room-speed)
+            let width=inset+name+effort+speed+pad
+            pill(CGRect(x:x,y:y,width:width,height:21),c.withAlphaComponent(0.075),6)
+            text(e.actor,x+(compact ? 5:7),y+3+(11-font),font,c,.semibold,37)
+            text(title,x+inset,y+3+(11-size),size,.labelColor,.regular,name+2)
+            if !e.effort.isEmpty {rightText(e.effort,x+width-pad-speed,y+3+(11-font),font,c,.medium)}
+            if let fast=e.fast {
+                if bolt {symbol("bolt.fill",x+width-10,y+10.5,10,c)}
+                else {rightText(fast ? "Fast":"普通",x+width-pad,y+3+(11-font),font,fast ? c:.secondaryLabelColor,.semibold)}
+            }
+        }
+    }
+}
+private final class ModelHeading:NSView {
+    override var isFlipped:Bool{true}
+    var strip=ModelStrip(nil)
+    func update(_ run:Run?) {
+        strip=ModelStrip(run)
+        toolTip=strip.description
+        isHidden=strip.entries.isEmpty
+        setAccessibilityElement(!isHidden);setAccessibilityRole(.staticText)
+        setAccessibilityLabel(strip.description)
+        needsDisplay=true
+    }
+    override func draw(_ dirtyRect:NSRect){strip.draw(bounds)}
+}
 private final class HeaderAction:Touch{
     var icon="",active=false
     override func draw(_ r:NSRect) {
@@ -34,6 +113,7 @@ private final class HeaderAction:Touch{
 }
 private final class HistoryButton:Touch{
     var run:Run!,at:Double=0
+    var strip=ModelStrip(nil)
     override func draw(_ dirtyRect:NSRect){
         let r=run!,s=r.stage(at:at)
         let c=tint(s)
@@ -44,6 +124,7 @@ private final class HistoryButton:Touch{
         statusTag(r.label(s),bounds.width-28,8,c)
         text(r.info,10,32,11,.secondaryLabelColor,.regular,bounds.width-78)
         text(r.name,bounds.width-81,32,11,ink(r.isCross ? .cross:r.deep ? .deep:.pair),.medium)
+        strip.draw(CGRect(x:10,y:55,width:bounds.width-20,height:strip.height))
         pill(CGRect(x:10,y:bounds.height-1,width:bounds.width-23,height:0.5),.separatorColor,0)
     }
 }
@@ -115,6 +196,7 @@ private final class StepCard:Touch {
 }
 final class Records:Sheet {
     private let list=NSScrollView(),doc=Track()
+    private let models=ModelHeading(frame:.zero)
     private let back=HeaderAction(frame:NSRect(x:0,y:0,width:64,height:27)),pin=HeaderAction(frame:NSRect(x:0,y:0,width:27,height:27))
     private var all=[Run](),selected:String?,opened=Set<String>(),isList=false
     var close:(()->Void)?
@@ -127,8 +209,9 @@ final class Records:Sheet {
         super.init(frame:frame)
         list.drawsBackground=false;list.hasVerticalScroller=true;list.autohidesScrollers=true
         list.scrollerStyle = .overlay;list.documentView=doc;addSubview(list)
-        let bottom=frame.height-31
-        list.frame=CGRect(x:10,y:83,width:frame.width-20,height:bottom-83)
+        models.frame=CGRect(x:16,y:77,width:frame.width-32,height:22)
+        addSubview(models)
+        layoutStrip()
         func action(_ v:HeaderAction,_ x:CGFloat,_ icon:String,_ label:String,_ fn:@escaping ()->Void){
             v.setFrameOrigin(CGPoint(x:x,y:10));v.icon=icon;v.onTap=fn;v.toolTip=label;v.setAccessibilityLabel(label);addSubview(v)
         }
@@ -167,10 +250,15 @@ final class Records:Sheet {
             let elapsed=r.legacy ? "" : r.elapsed(now)
             if !elapsed.isEmpty {rightText(elapsed,bounds.width-42-CGFloat(headline.count)*11.8,52,11.5,.secondaryLabelColor,.medium)}
         }
-        for y in [78,bounds.height-31] {pill(CGRect(x:15,y:y,width:bounds.width-30,height:0.5),.separatorColor,0)}
+        for y in [78+models.strip.height,bounds.height-31] {pill(CGRect(x:15,y:y,width:bounds.width-30,height:0.5),.separatorColor,0)}
         let footer=isList ? "点击记录查看对应流程" : current?.legacy==true ? "旧记录仅显示可核实的步骤" : "点击带箭头的节点展开详情"
         text(footer,16,bounds.height-24,11,.secondaryLabelColor,.regular)
         rightText(!isList && current?.running(now)==true ? "每秒刷新 · 北京时间":"北京时间",bounds.width-17,bounds.height-24,11,.secondaryLabelColor)
+    }
+    private func layoutStrip() {
+        models.update(isList ? nil:current)
+        let top=83+models.strip.height
+        list.frame=CGRect(x:10,y:top,width:bounds.width-20,height:bounds.height-31-top)
     }
     func render(_ runs:[Run],force:Bool=false,at stamp:Double=Date().timeIntervalSince1970){
         let prev=selected,prior=current,priorAll=all
@@ -195,6 +283,7 @@ final class Records:Sheet {
             return
         }
         back.title=isList ? "返回最新":"历史记录";back.setAccessibilityLabel(back.title);back.needsDisplay=true
+        layoutStrip()
         needsDisplay=true
         drawList(reset:force || switched)
     }
@@ -209,14 +298,15 @@ final class Records:Sheet {
             empty.textColor = .secondaryLabelColor;empty.frame=CGRect(x:13,y:18,width:w-26,height:140);doc.addSubview(empty)
         } else if isList {
             for run in all {
-                let b=HistoryButton(frame:CGRect(x:1,y:y,width:w-2,height:61))
-                b.run=run;b.at=now
-                b.setAccessibilityLabel([run.name,run.info,run.label(run.stage(at:now)),String(run.turn.question.prefix(44))].joined(separator:" "))
+                let strip=ModelStrip(run)
+                let b=HistoryButton(frame:CGRect(x:1,y:y,width:w-2,height:61+strip.height))
+                b.run=run;b.at=now;b.strip=strip;b.toolTip=strip.description
+                b.setAccessibilityLabel([run.name,run.info,run.label(run.stage(at:now)),String(run.turn.question.prefix(44)),strip.description ?? ""].joined(separator:" "))
                 b.onTap={[weak self] in
                     guard let v=self else{return}
                     v.frozen=true;v.selected=run.id;v.opened=[];v.isList=false;v.render(v.all,force:true,at:v.now)
                 }
-                doc.addSubview(b);y+=62
+                doc.addSubview(b);y+=b.frame.height+1
             }
         } else if let run=current,run.isCross {
             y=drawParallel(run,width:w-2,start:y,atTop:atTop,position:&pos)
@@ -334,8 +424,9 @@ private final class BranchCard:Touch {
         rightText(timing,right,11,11,warning || working ? tone:.secondaryLabelColor,.medium)
         let headline=s.state == .working && small ? (s.key.hasSuffix("Draft") ? "正在独立出稿":"正在"+s.title):s.title
         let left:CGFloat=small ? 12:s.actor=="你" ? 55:84
-        text(headline,left,small ? 35:11,12,later ? .secondaryLabelColor:.labelColor,.medium,small ? w-20:138)
-        text(summaryLine(s.summary),12,small ? 60:35,12,warning ? .labelColor:.secondaryLabelColor,.regular,w-24)
+        let tight=small && bounds.height<88
+        text(headline,left,small ? (tight ? 32:35):11,12,later ? .secondaryLabelColor:.labelColor,.medium,small ? w-20:138)
+        text(summaryLine(s.summary),12,small ? (tight ? 54:60):35,12,warning ? .labelColor:.secondaryLabelColor,.regular,w-24)
     }
 }
 private extension Records {
@@ -391,13 +482,14 @@ private extension Records {
             label.frame=CGRect(x:15,y:y+13,width:width,height:h)
             doc.addSubview(label);y+=h+24
         }
-        row([steps[0]],62)
-        junction(.split,26,steps[1].at != nil || steps[2].at != nil)
-        row([steps[1],steps[2]],88)
+        let compact=models.strip.height>0
+        row([steps[0]],compact ? 60:62)
+        junction(.split,compact ? 23:26,steps[1].at != nil || steps[2].at != nil)
+        row([steps[1],steps[2]],compact ? 82:88)
         junction(.exchange,46,run.times?["crosschecking"] != nil)
-        row([steps[3],steps[4]],88)
-        junction(.join,28,run.allReturned)
-        row([steps[5]],64)
+        row([steps[3],steps[4]],compact ? 82:88)
+        junction(.join,compact ? 23:28,run.allReturned)
+        row([steps[5]],compact ? 60:64)
         return y
     }
 }

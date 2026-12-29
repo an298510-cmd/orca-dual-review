@@ -107,9 +107,18 @@ def _env():
     return env
 
 
-def _prepare(provider, prompt, root, timeout):
+def _prepare(provider, prompt, root, timeout, *, selection=None):
     """The user's text travels only via stdin, never argv or an environment variable."""
     text = _PREFIX + prompt
+    # Never concatenate raw flags from disk. Validate the pinned model/effort
+    # again at the process boundary, including when resuming an earlier round.
+    model_args = []
+    if selection is not None:
+        import model_settings
+        try:
+            model_args = model_settings.cli_args(provider, selection)
+        except model_settings.SettingsError as err:
+            raise ReviewError(str(err)) from None
     cli = _find_cli(provider)
     if provider == "codex":
         args = [str(cli), "--no-daemon", "-a", "never", "exec", "--sandbox", "read-only",
@@ -117,7 +126,7 @@ def _prepare(provider, prompt, root, timeout):
                 "--no-read-memories", "--no-subagents", "--web-search", "disabled"]
         for feature in ("shell_tool", "apps", "plugins", "hooks", "multi_agent_v2", "shell_snapshot"):
             args.extend(("--disable", feature))
-        return args + ["--json", "-"], text.encode("utf-8")
+        return args + model_args + ["--json", "-"], text.encode("utf-8")
     if not _SANDBOX.is_file() or not os.access(_SANDBOX, os.X_OK):
         raise ReviewError("系统缺少 sandbox-exec，无法安全启动反重力 CLI。")
 
@@ -131,7 +140,7 @@ def _prepare(provider, prompt, root, timeout):
     args = [str(cli), "--print", "", "--no-server", "--mode", "plan", "--sandbox",
             "--disable-slash-commands",
             "--print-timeout", str(timeout) + "s", "--log-file", str(root / "cli.log"),
-            "--input-format", "stream-json", "--output-format", "stream-json"]
+            "--input-format", "stream-json", "--output-format", "stream-json"] + model_args
     message = {"event": "user", "message": {"content": text}}
     # Restrict changes under the user account even if the provider stops
     # honoring its own tool permissions. The vendor CLI needs its state dir.
@@ -147,14 +156,20 @@ def _prepare(provider, prompt, root, timeout):
 def _error(raw):
     # Never surface stderr, model output, local paths, auth details or IDs.
     raw = raw.lower()
-    if any(s in raw for s in (b"unexpected argument", b"unknown option", b"unknown flag",
-                              b"flag provided but not defined", b"unrecognized option", b"unknown feature")):
-        # Do not retry with weaker flags on an older release.
-        return "审查客户端版本不兼容，请更新对应 CLI 后再试。"
     if any(s in raw for s in (b"quota", b"rate_limit", b"429", b"resource_exhausted")):
         return "审查方额度不足或请求过于频繁。"
     if any(s in raw for s in (b"unauthenticated", b"not logged in", b"login required", b"unauthorized", b"401")):
         return "审查方登录已失效，请检查账号。"
+    if any(s in raw for s in (b"service_tier", b"service tier", b"--service-tier", b"fast mode")):
+        return "Codex 速度选项不可用，请在双审模型设置中选择普通速度或更换模型。"
+    if any(s in raw for s in (b"invalid model", b"unknown model", b"unsupported model", b"model not found",
+                              b"invalid effort", b"invalid reasoning effort", b"unsupported reasoning effort",
+                              b"invalid value for '--effort", b"not a supported model")):
+        return "所选模型或推理强度不可用，请在双审设置中重新选择。"
+    if any(s in raw for s in (b"unexpected argument", b"unknown option", b"unknown flag",
+                              b"flag provided but not defined", b"unrecognized option", b"unknown feature")):
+        # Do not retry with weaker flags on an older release.
+        return "审查客户端版本不兼容，请更新对应 CLI 后再试。"
     if any(s in raw for s in (b"network", b"connection", b"timed out", b"unavailable", b"timeout")):
         return "审查服务暂时无法连接，请稍后重试。"
     return "审查方未返回完整结果，请检查客户端。"
@@ -166,6 +181,7 @@ class _Reply:
         self.answer = ""
         self.done = False
         self.failed = False
+        self.failure_hint = b""
 
     def accept(self, line):
         if not line.strip():
@@ -201,12 +217,18 @@ class _Reply:
                     self.answer = item.get("text", "")
             elif event == "turn.completed":
                 self.done = True
-            elif event == "turn.failed":
-                self.failed = True
+            elif event in ("turn.failed", "error"):
+                if event == "turn.failed":
+                    self.failed = True
+                error = row.get("error")
+                detail = error.get("message") if isinstance(error, dict) else row.get("message")
+                if isinstance(detail, str):
+                    # Only classification is surfaced, never the raw server message.
+                    self.failure_hint = detail[:2048].encode("utf-8")
 
     def finish(self, code, errors):
         if code or not self.done or self.failed or not isinstance(self.answer, str):
-            raise ReviewError(_error(errors))
+            raise ReviewError(_error(errors + b" " + self.failure_hint))
         clean = _CONTROL.sub("", _ANSI.sub("", self.answer.replace("\r\n", "\n"))).strip()
         if not clean or len(clean) > 48000:
             raise ReviewError("审查结果为空或过长，请缩小范围。")
@@ -305,7 +327,7 @@ def _exchange(proc, provider, body, deadline, cancel_event=None):
         return reply.finish(code, diagnostic)
 
 
-def run_review(provider: str, prompt: str, timeout: int = 160, *, cancel_event=None) -> str:
+def run_review(provider: str, prompt: str, timeout: int = 160, *, cancel_event=None, selection=None) -> str:
     """Return only a completed review. Refuse tools and incomplete output."""
     if provider not in ("codex", "agy"):
         raise ReviewError("不支持该审查入口。")
@@ -320,7 +342,7 @@ def run_review(provider: str, prompt: str, timeout: int = 160, *, cancel_event=N
         # workspace under a repository with its own hooks and instructions.
         with tempfile.TemporaryDirectory(prefix="orca-review-", dir="/tmp") as directory:
             root = Path(directory)
-            cmd, body = _prepare(provider, prompt, root, timeout)
+            cmd, body = _prepare(provider, prompt, root, timeout, selection=selection)
             _check_active(cancel_event)
             proc = subprocess.Popen(cmd, cwd=directory, env=_env(), start_new_session=True,
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

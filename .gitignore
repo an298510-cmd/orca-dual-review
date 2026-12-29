@@ -13,3 +13,6 @@ bin/
 dist/
 *.zip
 OrcaDualReview
+
+model-settings.json
+model-catalog.json

@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "dual-review",
   "name": "Orca Dual Review",
-  "version": "1.2.4",
-  "description": "Codex 与反重力双 AI 审查。悬停预览三种协作流程，实时跟踪交叉互审。macOS 正式版，Windows 测试版见 GitHub。",
+  "version": "1.2.6",
+  "description": "在 Orca 输入框旁切换双人协作、深度会审或交叉会审，独立选择两边的模型和推理强度，实时查看进度。后台 Codex 默认开启 Fast。",
   "engines": {
     "orca": ">=1.4.300"
   },

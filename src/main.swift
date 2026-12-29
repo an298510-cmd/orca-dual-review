@@ -8,6 +8,8 @@ final class DualApp:NSObject,NSApplicationDelegate {
     let locator=Locator()
     let chip=Chip(frame:CGRect(x:0,y:0,width:76,height:26))
     let picker=Picker(frame:CGRect(origin:.zero,size:Picker.size))
+    let models=ModelPicker(frame:CGRect(origin:.zero,size:ModelPicker.size))
+    lazy var options=FloatWindow(models,shadow:true)
     let recordsView=Records(frame:CGRect(x:0,y:0,width:414,height:530))
     lazy var button=FloatWindow(chip,shadow:false)
     lazy var popup=FloatWindow(picker,shadow:true)
@@ -26,6 +28,7 @@ final class DualApp:NSObject,NSApplicationDelegate {
     }
     func dismiss(){
         closeFlow()
+        if options.isVisible {models.invalidate();options.orderOut(nil)}
         picker.clearHover();popup.orderOut(nil)
         chip.open=false;chip.hover=false;chip.needsDisplay=true
     }
@@ -34,7 +37,7 @@ final class DualApp:NSObject,NSApplicationDelegate {
         if history.isVisible && recordsView.pinned {
             restorePinned=true;history.orderOut(nil);generation+=1
         }
-        if popup.isVisible || history.isVisible{dismiss()}
+        if options.isVisible || popup.isVisible || history.isVisible{dismiss()}
         anchor=nil
     }
     func frameFor(_ p:NSPanel)->CGRect {
@@ -101,10 +104,28 @@ final class DualApp:NSObject,NSApplicationDelegate {
         }
     }
     func toggle(){
-        if popup.isVisible || history.isVisible{dismiss();return}
+        if options.isVisible || popup.isVisible || history.isVisible{dismiss();return}
         guard let a=anchor, let fresh=locator.find(fresh:true),same(a.editor,fresh.editor) else{tick(true);return}
         let c=Choice.from(headOf(a.editor))
         picker.refresh(fresh,c);chip.open=true;chip.needsDisplay=true
+        popup.setFrame(frameFor(popup),display:true);popup.orderFrontRegardless()
+    }
+    func openSettings(){
+        guard popup.isVisible else{return}
+        picker.clearHover();popup.orderOut(nil)
+        models.begin()
+        options.setFrame(frameFor(options),display:true);options.orderFrontRegardless()
+    }
+    func returnToModes(saved:Bool) {
+        guard options.isVisible else{return}
+        models.invalidate();options.orderOut(nil)
+        guard let a=anchor,let fresh=locator.find(fresh:true),same(a.editor,fresh.editor),fresh.lead==a.lead else{dismiss();return}
+        picker.refresh(fresh,Choice.from(headOf(fresh.editor)))
+        if saved && !picker.warn {
+            notice=Date().addingTimeInterval(3.0)
+            picker.explanation="模型设置已保存，下轮双审生效"
+            picker.needsDisplay=true
+        }
         popup.setFrame(frameFor(popup),display:true);popup.orderFrontRegardless()
     }
     func choose(_ m:Choice){
@@ -134,7 +155,7 @@ final class DualApp:NSObject,NSApplicationDelegate {
         }
         let sameHost=same(anchor?.editor,a.editor) && anchor?.lead==a.lead
         if !sameHost || anchor?.frame.origin != a.frame.origin {
-            if popup.isVisible{dismiss()}
+            if options.isVisible || popup.isVisible{dismiss()}
             if history.isVisible && !recordsView.pinned && !sameHost{dismiss()}
         }
         anchor=a
@@ -160,11 +181,14 @@ final class DualApp:NSObject,NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n:Notification){
         button.title="双审";popup.title="本轮模式";history.title="双审流程"
         chip.onTap={[weak self] in self?.toggle()}
+        options.title="后台审查模型"
+        picker.settings={[weak self] in self?.openSettings()}
+        models.back={[weak self] saved in self?.returnToModes(saved:saved)}
         picker.pick={[weak self] m in self?.choose(m)}
         picker.history={[weak self] in self?.showHistory()}
         recordsView.close={[weak self] in self?.dismiss()}
         event=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown]){[weak self] _ in
-            if let o=self,o.popup.isVisible || (o.history.isVisible && !o.recordsView.pinned){o.dismiss()}
+            if let o=self,o.options.isVisible || o.popup.isVisible || (o.history.isVisible && !o.recordsView.pinned){o.dismiss()}
         }
         let center=NSWorkspace.shared.notificationCenter
         center.addObserver(forName:NSWorkspace.didActivateApplicationNotification,object:nil,queue:.main){[weak self] _ in self?.tick(true)}

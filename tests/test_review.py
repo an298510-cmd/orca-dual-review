@@ -46,6 +46,11 @@ class Bridge(unittest.TestCase):
                     patch.multiple(app, DB=self.db, RUNS=self.runs, run_review=self.engine)):
             ctx.start()
             self.addCleanup(ctx.stop)
+        # Keep the existing turn fixtures independent of any real preferences.
+        settings = patch.object(app.model_settings, 'freeze', side_effect=lambda providers: {
+            p: dict(model='', effort='', label='CLI 默认', args=[]) for p in providers})
+        self.freeze = settings.start()
+        self.addCleanup(settings.stop)
         self.con = sqlite3.connect(self.db)
         self.addCleanup(self.con.close)
         self.con.executescript(DDL)
