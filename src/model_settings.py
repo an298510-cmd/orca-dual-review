@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import tempfile
@@ -129,8 +131,8 @@ def cli_args(provider, frozen):
     return args
 
 
-def resolved(providers, settings):
-    result, catalog = {}, None
+def resolved(providers, settings, catalog=None):
+    result = {}
     for provider in providers:
         choice = settings.get(provider)
         if not isinstance(choice, dict):
@@ -161,17 +163,128 @@ def resolved(providers, settings):
     return result
 
 
+# This identifier is a preference, not a CLI model. Resolve it when claiming
+# the delivered prompt. The UI preview never decides which session to review.
+FOLLOW = "@chat"
+ORCA_DIR = Path.home() / "Library/Application Support/orca"
+SESSIONS = ORCA_DIR / "agent-session-domain.db"
+
+
 def defaults():
-    return dict(version=1, codex=dict(model="", effort="", fast=True), agy=dict(model="", effort=""))
+    return dict(version=1, codex=dict(model=FOLLOW, effort=""), agy=dict(model=FOLLOW, effort=""))
 
 
-def freeze(providers):
+def chat_options(record):
+    """Copy only public selection fields. Never persist the provider record."""
+    agent = {"codex":"codex", "antigravity":"agy"}.get(record.get("provider"))
+    options = record.get("options") or {}
+    if not agent or not isinstance(options, dict):
+        return None
+    values = {key: options[key] for key in ("model", "effort", "serviceTier")
+              if isinstance(options.get(key), str)}
+    if agent=="agy" and not values.get("effort"):
+        suffix = re.search(r"-("+"|".join(LEVELS)+r")$",values.get("model",""))
+        if suffix:
+            values["effort"] = suffix[1]
+    # A switch belongs to this exact conversation. Keep only the other
+    # model's name, never its old reasoning level or the switch transcript.
+    if not values:
+        return None
+    switch = record.get("providerSwitchDivider")
+    peer = "antigravity" if agent == "codex" else "codex"
+    if (isinstance(switch, dict) and switch.get("fromAgent") == peer
+            and switch.get("toAgent") == record["provider"]
+            and isinstance(switch.get("fromModel"), str)):
+        values["peerModel"] = switch["fromModel"]
+    return dict(provider=agent, **values)
+
+
+def _query(file, sql, args=()):
+    with closing(sqlite3.connect(file.as_uri()+"?mode=ro", uri=True, timeout=0.5)) as db:
+        return db.execute(sql, args).fetchone()
+
+
+def _match(rows, name):
+    # Some Orca sessions store a variant suffix in the model ID.
+    if not isinstance(name, str) or len(name)>120:
+        raise SettingsError(INVALID)
+    for row in rows:
+        if name == row["id"]:
+            return row, ""
+    def clean(s):
+        return re.sub(r"[ _]+", "-", s.casefold().strip())
+    levels = "|".join(LEVELS)
+    suffix = re.search(r"(?:[- ]|\s*\()("+levels+r")\)?$", name, flags=re.I)
+    base = name[:suffix.start()] if suffix else name
+    matches = [row for row in rows if clean(base) in (clean(row["id"]), clean(row["label"]))]
+    if len(matches) != 1:
+        raise SettingsError("当前会话的模型不在列表中，请刷新模型列表或手动指定。")
+    return matches[0], suffix[1].lower() if suffix else ""
+
+
+def _automatic(provider, choice):
+    """Normalize previous automatic modes on read and on save."""
+    if not isinstance(choice, dict):
+        return False
+    model = choice.get("model")
+    if model not in (FOLLOW, "") and not (provider == "agy" and model == "@agy"):
+        return False
+    if choice.get("effort") != "" or ("fast" in choice and
+            (provider != "codex" or type(choice["fast"]) is not bool)):
+        raise SettingsError(INVALID)
+    return True
+
+
+def _follow(provider, choice, chat, catalog):
+    if not chat or chat.get("provider") not in PROVIDERS:
+        raise SettingsError("未能读取当前 Orca 会话的设置，请重新选择模型或手动指定。")
+    same = chat["provider"] == provider
+    rows = catalog.get(provider, [])
+    if not rows:
+        raise SettingsError("模型列表为空，请在模型设置中点「刷新列表」。")
+    # New conversations have no provider switch yet. Only the cached list
+    # supplies a model in that case, never another session or app preferences.
+    model = chat.get("model") if same else chat.get("peerModel") or rows[0]["id"]
+    row, embedded = _match(rows, model)
+    levels = row["efforts"]
+    if not isinstance(levels, list) or not levels or any(x not in ("",)+LEVELS for x in levels):
+        raise SettingsError(INVALID)
+    effort = chat.get("effort") or (embedded if same else "")
+    if not same and effort in LEVELS:
+        requested = LEVELS.index(effort)
+        supported = [x for x in LEVELS if x in levels]
+        lower = [x for x in supported if LEVELS.index(x) <= requested]
+        effort = lower[-1] if lower else (supported[0] if supported else "")
+    if not effort and "" not in levels:
+        effort = "high" if "high" in levels else levels[0]
+    if effort not in levels:
+        raise SettingsError("当前推理强度不在模型列表中，请刷新列表或手动指定。")
+    result = dict(model=row["id"], effort=effort)
+    if provider == "codex":
+        auto_fast = chat.get("serviceTier") in ("fast", "priority")
+        if not same and row.get("supportsFast") is False:
+            auto_fast = False
+        result["fast"] = choice.get("fast", auto_fast)
+    return result
+
+
+def freeze(providers, chat=None):
     try:
         try:
             prefs = _read(SETTINGS, 4096)
         except FileNotFoundError:
             prefs = defaults()
-        return resolved(providers, prefs)
+        catalog = None
+        for p in providers:
+            choice = prefs.get(p)
+            if _automatic(p, choice):
+                if chat and catalog is None:
+                    try:
+                        catalog = _read(CATALOG, 131072)
+                    except FileNotFoundError:
+                        raise SettingsError("首次跟随会话，请在模型设置中点「刷新列表」。") from None
+                prefs[p] = _follow(p, choice, chat, catalog or {})
+        return resolved(providers, prefs, catalog)
     except SettingsError:
         raise
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
@@ -181,11 +294,44 @@ def freeze(providers):
 def save(settings):
     if not isinstance(settings, dict) or settings.get("version") != 1:
         raise SettingsError(INVALID)
-    selected = resolved(PROVIDERS, settings)
     saved = defaults()
-    for p, entry in selected.items():
+    for p in PROVIDERS:
+        entry = settings.get(p)
+        if _automatic(p, entry):
+            entry = dict(entry, model=FOLLOW)
+        else:
+            entry = resolved([p], settings)[p]
         saved[p] = {k:entry[k] for k in ("model", "effort", "fast") if k in entry}
     _write(SETTINGS, saved)
+
+
+def preview(sid):
+    # UI hint only. Resolve the true review from the verified journal row.
+    if not isinstance(sid, str) or not re.fullmatch(r"[0-9a-fA-F-]{36}",sid):
+        raise SettingsError(INVALID)
+    row = _query(SESSIONS, """SELECT json_extract(record_json,'$.provider'),
+              json_extract(record_json,'$.options'),
+              json_object('fromAgent',json_extract(record_json,'$.providerSwitchDivider.fromAgent'),
+                          'toAgent',json_extract(record_json,'$.providerSwitchDivider.toAgent'),
+                          'fromModel',json_extract(record_json,'$.providerSwitchDivider.fromModel'))
+              FROM agent_session_records
+              WHERE session_id=? AND json_extract(record_json,'$.location.executionHostId')='local'""", (sid,))
+    if not row:
+        raise SettingsError(INVALID)
+    chat = chat_options(dict(provider=row[0], options=json.loads(row[1] or "{}"),
+                             providerSwitchDivider=json.loads(row[2] or "{}")))
+    if not chat:
+        raise SettingsError(INVALID)
+    catalog = _read(CATALOG, 131072)
+    result = {}
+    for p in PROVIDERS:
+        try:
+            option = _follow(p, defaults()[p], chat, catalog)
+            entry = resolved([p], {p:option}, catalog)[p]
+            result[p] = {k:entry[k] for k in ("label","effort","fast") if k in entry}
+        except SettingsError:
+            continue
+    return dict(failed=[], preview=result)
 
 
 def fetch(provider):
@@ -230,6 +376,8 @@ def main():
     try:
         if sys.argv[1:] == ["refresh"]:
             print(json.dumps({"failed":refresh()}))
+        elif sys.argv[1:] == ["preview"]:
+            print(json.dumps(preview(sys.stdin.buffer.read(80).decode("ascii"))))
         elif sys.argv[1:] == ["save"]:
             data = sys.stdin.buffer.read(4097)
             if len(data)>4096:
@@ -238,7 +386,7 @@ def main():
             print('{"failed":[]}')
         else:
             return 2
-    except (ValueError, OSError, KeyError, TypeError, AttributeError, RecursionError):
+    except (sqlite3.Error, ValueError, OSError, KeyError, TypeError, AttributeError, RecursionError):
         return 1
     return 0
 

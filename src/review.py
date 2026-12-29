@@ -92,12 +92,12 @@ def round_timeout(run):
     return LONG_TIMEOUT if run.get('stepTimeout') == LONG_TIMEOUT else TIMEOUT
 
 
-def freeze_models(run):
+def freeze_models(run, chat=None):
     # Only pin the CLIs the bridge will start. The lead's Orca model is
     # controlled separately by the current conversation.
     providers = ('codex', 'agy') if run['mode'] == 'cross' else (run['reviewer'],)
     try:
-        choices = model_settings.freeze(providers)
+        choices = model_settings.freeze(providers, chat) if chat else model_settings.freeze(providers)
     except model_settings.SettingsError as err:
         raise Refuse(str(err)) from None
     run['models'] = choices
@@ -161,7 +161,8 @@ def current(details=None):
         if not row or not row[0] or not row[2] or not row[4] or row[5] != 'running' or not row[6]:
             raise Refuse('无法确认已送达的当前运行轮次，停止双审。')
         epoch, record, item, payload, turn = row[:5]
-        provider = json.loads(record)['provider']
+        record = json.loads(record)
+        provider = record['provider']
         if provider not in PROVIDERS:
             raise Refuse('双审只支持 Codex 与反重力。')
         user = json.loads(payload)
@@ -180,6 +181,7 @@ def current(details=None):
                 # Lookup hints and timestamps are local only. Never include
                 # these in the stable id, equality checks or either prompt.
                 details.update(observation(user, *row[7:]))
+                details["chat"] = model_settings.chat_options(record)
             lead, reviewer = PROVIDERS[provider]
             return {'id': digest(sid, epoch, item)[:24], 'mode': mode, 'lead': lead,
                     'reviewer': reviewer, 'binding': digest(sid, epoch, item, turn, provider, message)}, text
@@ -508,6 +510,7 @@ def review(args, stdin):
         raise Refuse('仅支持无参数启动或「核对 本轮编号」并从标准输入读取精简材料。')
     details = {}
     meta, request = current(details)
+    chat = details.pop("chat", None)
     if meta['mode'] == 'cross' and checking:
         raise Refuse('交叉会审一次完成，不接受额外核对材料。')
     if checking and args[1] != meta['id']:
@@ -527,7 +530,7 @@ def review(args, stdin):
                     cross_validate(request)
                 else:
                     validate(request)
-                freeze_models(run)
+                freeze_models(run, chat)
             except Refuse as err:
                 write(run, 'error', error=str(err))
                 raise

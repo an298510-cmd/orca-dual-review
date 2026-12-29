@@ -143,13 +143,6 @@ final class DualApp:NSObject,NSApplicationDelegate {
         }
         popup.setFrame(frameFor(popup),display:true);popup.orderFrontRegardless()
     }
-    func toggleParallel(){
-        if mergeWindow.isVisible {dismiss()}
-        guard let a=anchor,let fresh=locator.find(fresh:true),
-              same(a.editor,fresh.editor),fresh.lead==a.lead,fresh.frame==a.frame,
-              Choice.from(headOf(fresh.editor))==displayedMode else{dismiss();tick(true);return}
-        choose(displayedMode.togglingParallel)
-    }
     func choose(_ m:Choice){
         picker.clearHover()
         guard !checking,let a=anchor,let actual=locator.find(fresh:true),same(a.editor,actual.editor),actual.lead==a.lead else{dismiss();return}
@@ -205,14 +198,14 @@ final class DualApp:NSObject,NSApplicationDelegate {
         }
     }
     func applicationDidFinishLaunching(_ n:Notification){
-        button.title="双审、并行与合并";popup.title="本轮模式";history.title="双审流程"
+        button.title="双审与合并";popup.title="本轮模式";history.title="双审流程"
         chip.onTap={[weak self] in self?.toggle()}
-        mergeWindow.title="合并分支"
+        mergeWindow.title="合并会话"
         merger.close={[weak self] in self?.dismiss()}
         toolbar.merge.onTap={[weak self] in self?.toggleMerge()}
         picker.merge=toolbar.merge.onTap
-        toolbar.parallel.onTap={[weak self] in self?.toggleParallel()}
         options.title="后台审查模型"
+        models.selectedChat={try? MergeStore().activeSession()}
         picker.settings={[weak self] in self?.openSettings()}
         models.back={[weak self] saved in self?.returnToModes(saved:saved)}
         picker.pick={[weak self] m in self?.choose(m)}
@@ -250,8 +243,6 @@ if CommandLine.arguments.contains("--test") {
             precondition((full as NSString).substring(from:Choice.removeCount(full))==msg)
         }
     }
-    precondition(Choice.parallel.togglingParallel == .normal)
-    precondition(Choice.normal.togglingParallel == .parallel)
     precondition(Choice.parallel.marker.contains("/orchestration") && !Choice.parallel.marker.contains("双审"))
     precondition(DraftChange("  /fork", .parallel).isCommand)
     for old in Choice.allCases {
@@ -267,8 +258,10 @@ if CommandLine.arguments.contains("--test") {
         for w in 26...380 {
             let layout=ToolbarLayout(available:CGFloat(w),mode:old)
             precondition(layout.width <= CGFloat(w) && layout.review >= 26)
-            precondition((w<58) == (layout.parallel==0))
-            precondition((w<90) == (layout.merge==0))
+            precondition((w<58) == (layout.merge==0))
+            precondition((w>=150) == (layout.merge==68))
+            precondition((w>=108) == (layout.review>=76))
+            precondition(layout.width<=toolbarWidthLimit)
         }
     }
     precondition(reportText("**结论**").string=="结论")

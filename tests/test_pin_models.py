@@ -35,20 +35,96 @@ class Routing(FakeClients, suite.Bridge):
     def choose(self, **selections):
         self.freeze.side_effect = lambda providers: {p: selections[p] for p in providers}
 
-    def test_default_fast_when_codex_is_the_reviewer(self):
+    def test_absent_chat_does_not_fall_back_to_cli(self):
         self.sql("""UPDATE agent_session_records SET record_json='{"provider":"antigravity"}'""")
         self.freeze.side_effect = real_freeze
         with patch.multiple(model_settings, SETTINGS=self.base / 'prefs.json', CATALOG=self.base / 'catalog.json'):
-            self.start()
-            rec=self.load()
-            prefs=model_settings.defaults()
-            prefs['codex']['fast']=False
+            with self.assertRaisesRegex(app.Refuse, "当前 Orca 会话"):
+                self.start()
+            self.engine.assert_not_called()
+
+    def test_session_switch_and_legacy_preferences(self):
+        catalog = dict(version=1,
+            codex=[dict(id="c",label="C",efforts=["","low","max"])],
+            agy=[dict(id="a",label="A",efforts=["low","high"]),
+                 dict(id="b",label="B",efforts=["low","medium","high","xhigh"])])
+        record = dict(provider="codex",options=dict(model="c",effort="max"),
+                      providerSwitchDivider=dict(fromAgent="antigravity",toAgent="codex",
+                                                 fromModel="b-low",ignored="DO_NOT_COPY"))
+        prefs = dict(version=1,codex=dict(model="",effort=""),agy=dict(model="@agy",effort=""))
+        with patch.multiple(model_settings, SETTINGS=self.base/"prefs", CATALOG=self.base/"catalog"):
+            model_settings._write(model_settings.CATALOG,catalog)
+            model_settings._write(model_settings.SETTINGS,prefs)
+            chat = model_settings.chat_options(record)
+            self.assertNotIn("DO_NOT_COPY",json.dumps(chat))
+            pinned=real_freeze(("codex","agy"),chat)
+            self.assertEqual(pinned["agy"]["args"],["--model","b-xhigh"])
+            self.assertEqual(pinned["codex"]["args"],["--model","c","--effort","max"])
             model_settings.save(prefs)
-            self.check(rec['id'])
-        pinned=self.engine.call_args.kwargs['selection']
-        self.assertTrue(pinned['fast'])
-        self.assertEqual(pinned['args'],['--service-tier','fast'])
-        self.assertEqual(rec['models'],{'codex':pinned})
+            self.assertEqual(json.loads(model_settings.SETTINGS.read_text()),model_settings.defaults())
+            for switch in (None, {}, dict(fromAgent="codex",toAgent="codex",fromModel="b"),
+                           dict(fromAgent="antigravity",toAgent="unrelated",fromModel="b")):
+                current = model_settings.chat_options(dict(record,providerSwitchDivider=switch))
+                self.assertEqual(real_freeze(("agy",),current)["agy"]["args"],["--model","a-high"])
+            with self.assertRaises(model_settings.SettingsError):
+                model_settings.save(dict(prefs,codex=dict(model="@agy",effort="")))
+
+    def test_follow_source_chat_and_pin_across_review(self):
+        self.freeze.side_effect = real_freeze
+        record = dict(provider='codex',options=dict(model='test-astra',effort='max',
+                      serviceTier='priority',ignored='NEVER_COPY_THIS'),
+                      providerSwitchDivider=dict(fromAgent='antigravity',toAgent='codex',fromModel='test-neon'))
+        self.sql("UPDATE agent_session_records SET record_json=?",json.dumps(record))
+        self.edit(CROSS + suite.QUESTION)
+        catalog = dict(version=1,
+            codex=[dict(id="test-astra",label="Test Astra",efforts=["","low","max","ultra"])],
+            agy=[dict(id="test-neon",label="Test Neon",efforts=["low","medium","high","xhigh"])])
+        def respond(provider, prompt, **kwargs):
+            self.freeze.side_effect = AssertionError("re-read mid-round")
+            return ("复核" if "匿名方案" in prompt else "独立方案") + ("甲" if provider=="codex" else "乙")
+        self.engine.side_effect=respond
+        with patch.multiple(model_settings,SETTINGS=self.base/"prefs",CATALOG=self.base/"catalog"):
+            model_settings._write(model_settings.CATALOG,catalog)
+            self.start()
+            rec = self.load()
+            self.assertEqual(rec["state"],"done")
+            self.assertNotIn("NEVER_COPY_THIS",json.dumps(rec))
+            self.assertNotIn("chat",rec)
+            self.assertEqual(rec["models"]["codex"]["args"],["--model","test-astra","--effort","max","--service-tier","fast"])
+            self.assertEqual(rec["models"]["agy"]["args"],["--model","test-neon-xhigh"])
+            self.assertEqual(self.engine.call_count,4)
+            for call in self.engine.call_args_list:
+                provider=call.args[0]
+                self.assertEqual(call.kwargs["selection"],rec["models"][provider])
+                self.assertEqual(call.kwargs["timeout"],480)
+            current=model_settings.chat_options(record)
+            current.update(effort="low",serviceTier="default")
+            changed=real_freeze(("codex","agy"),current)
+            self.assertEqual(changed["codex"]["args"],["--model","test-astra","--effort","low"])
+            self.assertEqual(changed["agy"]["args"],["--model","test-neon-low"])
+            self.assertEqual(rec["models"]["codex"]["effort"],"max")
+
+    def test_follow_other_direction_fixed_model_and_manual_precedence(self):
+        catalog = dict(version=1,
+            codex=[dict(id="test-astra",label="Test Astra",efforts=["","low","medium","high","xhigh","max"])],
+            agy=[dict(id="test-neon",label="Test Neon",efforts=["low","medium","high","xhigh"])])
+        with patch.multiple(model_settings,SETTINGS=self.base/"prefs",CATALOG=self.base/"catalog"):
+            model_settings._write(model_settings.CATALOG,catalog)
+            current=model_settings.chat_options({"provider":"antigravity","options":{"model":"test-neon-medium"},
+                        "providerSwitchDivider":{"fromAgent":"codex","toAgent":"antigravity","fromModel":"test-astra"}})
+            # The variant suffix is the effective effort when there is no separate field.
+            other=real_freeze(("agy","codex"),current)
+            self.assertEqual(other["agy"]["args"],["--model","test-neon-medium"])
+            self.assertEqual(other["codex"]["args"],["--model","test-astra","--effort","medium"])
+            prefs=model_settings.defaults()
+            prefs["codex"]["fast"]=False
+            prefs["agy"]=dict(model="test-neon",effort="high")
+            model_settings.save(prefs)
+            chosen=real_freeze(("agy","codex"),dict(provider="codex",model="test-astra",effort="max",serviceTier="priority"))
+            self.assertEqual(chosen["agy"]["args"],["--model","test-neon-high"])
+            self.assertNotIn("--service-tier",chosen["codex"]["args"])
+            with self.assertRaises(model_settings.SettingsError):
+                real_freeze(("codex",),dict(provider="codex",model="--not-an-id",effort="max"))
 
     def test_pair_keeps_initial_choice(self):
         self.choose(agy=AGY)

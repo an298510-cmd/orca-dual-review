@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "dual-review",
   "name": "Orca Dual Review",
-  "version": "1.2.10",
-  "description": "在 Orca 输入框旁选择双审模式、添加并行任务，或预览同一会话下两个分支的回复，确认后一起发回原会话。支持独立模型设置与实时进度。",
+  "version": "1.2.15",
+  "description": "从会话树选择多个聊天或分支，预览后合并到目标会话。双审默认跟随当前 Orca 聊天的模型和推理强度，支持并行任务与实时进度。",
   "engines": {
     "orca": ">=1.4.300"
   },

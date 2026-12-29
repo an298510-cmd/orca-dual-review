@@ -29,10 +29,16 @@ class SettingsTest(unittest.TestCase):
         self.addCleanup(fake.stop)
         m._write(m.CATALOG, self.catalog)
 
-    def test_absent_and_reset_enable_codex_fast_only(self):
+    def current_chat(self):
+        return dict(provider="codex", model=self.catalog["codex"][0]["id"], effort="low", serviceTier="priority")
+
+    def test_absent_and_reset_follow_current_chat(self):
         for _ in range(2):
-            for p, snapshot in m.freeze(m.PROVIDERS).items():
-                self.assertEqual(m.cli_args(p, snapshot), ["--service-tier","fast"] if p=="codex" else [])
+            with self.assertRaisesRegex(m.SettingsError, "当前 Orca 会话"):
+                m.freeze(m.PROVIDERS)
+            for p, snapshot in m.freeze(m.PROVIDERS, self.current_chat()).items():
+                self.assertEqual(snapshot["model"], self.catalog[p][0]["id"])
+                self.assertEqual(snapshot["effort"], "low")
                 self.assertEqual(snapshot.get("fast"),True if p=="codex" else None)
             m.save(m.defaults())
             self.assertEqual(m.SETTINGS.stat().st_mode & 0o777, 0o600)
@@ -89,7 +95,8 @@ class SettingsTest(unittest.TestCase):
 
     def test_unavailable_choice_blocks_only_the_affected_provider(self):
         m.SETTINGS.write_text(json.dumps(dict(m.defaults(),agy=dict(model='removed',effort="low"))))
-        self.assertEqual(m.freeze(['codex'])['codex']['args'],['--service-tier','fast'])
+        snapshot=m.freeze(['codex'],self.current_chat())['codex']
+        self.assertEqual(snapshot['args'][-2:],['--service-tier','fast'])
         with self.assertRaises(m.SettingsError):
             m.freeze(['agy'])
 
@@ -121,7 +128,7 @@ class SettingsTest(unittest.TestCase):
         bad=m.defaults()
         bad["agy"]["fast"]=True
         with self.assertRaises(m.SettingsError): m.save(bad)
-        snapshot=m.freeze(["codex"])["codex"]
+        snapshot=m.freeze(["codex"],self.current_chat())["codex"]
         with self.assertRaises(m.SettingsError):
             m.cli_args("codex",dict(snapshot,fast=False))
         self.assertFalse(m.SETTINGS.exists())
@@ -142,7 +149,8 @@ class SettingsTest(unittest.TestCase):
     def test_fresh_install_and_missing_cli(self):
         m.CATALOG.unlink()
         m.save(m.defaults())
-        self.assertTrue(m.freeze(["codex"])["codex"]["fast"])
+        with self.assertRaisesRegex(m.SettingsError, "刷新列表"):
+            m.freeze(["codex"], self.current_chat())
         with patch.object(engines,"_find_cli",side_effect=engines.ReviewError("missing")), \
              patch.object(m.subprocess,"check_output") as launch:
             self.assertEqual(m.refresh(),["Codex","反重力"])
