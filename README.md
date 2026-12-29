@@ -1,10 +1,10 @@
-# Orca Dual Review · 双 AI 审查
+# Dual Review for Orca · 双 AI 审查
 
 在 Orca 输入框旁选择双审模式，让 Codex 和 Antigravity（反重力）协作或互审。macOS 还可以从双审菜单添加并行任务指令，或从会话树中勾选多个来源，将结果一次带回当前聊天。
 
 **macOS · Windows 公开测试 · Orca ≥ 1.4.300 · 中文界面 · MIT**
 
-[Mac 稳定版 v1.2.15](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.2.15) · [Windows 公测版 v1.3.0-beta.2](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2) · [安装](#安装) · [权限与隐私](#权限与隐私)
+[Mac 稳定版 v1.2.16](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.2.16) · [Windows 公测版 v1.3.0-beta.2](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2) · [安装](#安装) · [权限与隐私](#权限与隐私)
 
 ![双审模式选择与交叉会审流程，使用虚构的订单重复提交案例](assets/overview.png)
 
@@ -69,10 +69,10 @@ Fast 可能增加额度消耗。实际速度和可用档位由 CLI、模型和�
 | Windows 测试版 | 建议使用已更新的 Windows 11 x64、.NET Framework 4.8、[Python 3.10 或更高版本](https://www.python.org/downloads/windows/) 和 PowerShell 7。Python 请选默认用户安装路径。首次启用使用系统自带 C# 编译器，无需 Visual Studio。 |
 | macOS | 需要 Apple Command Line Tools、Swift 和系统 Python 3.9 或更新版本。缺少开发工具时可运行 `xcode-select --install`。首次启用在本机编译 Swift 界面。 |
 
-**macOS** 请使用 [v1.2.15 稳定版](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.2.15)，可直接下载 [Mac ZIP](https://github.com/an298510-cmd/orca-dual-review/releases/download/v1.2.15/orca-dual-review-1.2.15.zip)。在已安装 Orca CLI 的终端运行以下命令。
+**macOS** 请使用 [v1.2.16 稳定版](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.2.16)，可直接下载 [Mac ZIP](https://github.com/an298510-cmd/orca-dual-review/releases/download/v1.2.16/orca-dual-review-1.2.16.zip)。在已安装 Orca CLI 的终端运行以下命令。
 
 ```sh
-orca plugin install an298510-cmd/orca-dual-review@v1.2.15
+orca plugin install an298510-cmd/orca-dual-review@v1.2.16
 ```
 
 **Windows** 请使用 [v1.3.0-beta.2 公测版](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2)。该版本保留原有命令行默认设置。
