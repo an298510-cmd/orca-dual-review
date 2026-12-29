@@ -6,6 +6,7 @@ func ink(_ mode:Choice)->NSColor {
     let dark=NSAppearance.currentDrawing().bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
     if mode == .normal{return .secondaryLabelColor}
     if mode == .cross{return dark ? .systemPurple : NSColor(srgbRed:0.47,green:0.26,blue:0.73,alpha:1)}
+    if mode == .parallel{return dark ? .systemCyan : NSColor(srgbRed:0.02,green:0.38,blue:0.64,alpha:1)}
     if mode == .deep{return dark ? .systemTeal : deepColor}
     return dark ? .systemIndigo.blended(withFraction:0.4,of:.white)! : darkBlue
 }
@@ -72,6 +73,72 @@ final class Chip: Touch {
         else{symbol("chevron.down",bounds.width-12,13,8.5,t,.semibold)}
     }
 }
+final class ParallelChip:Touch {
+    var selected=false
+    func refresh(_ mode:Choice) {
+        selected=mode == .parallel
+        let hint = selected ? "取消本条消息的并行指令" :
+            (mode == .normal ? "添加并行指令" : "将本轮双审切换为并行任务")
+        toolTip=hint+"。发送后由主助手派发独立工作者并汇总。"
+        setAccessibilityLabel(selected ? "取消并行" : "并行")
+        setAccessibilityHelp(toolTip)
+        needsDisplay=true
+    }
+    override func draw(_ dirtyRect:NSRect) {
+        let on=hover || isHighlighted
+        let tone=ink(.parallel)
+        let fg=selected || on ? tone : NSColor.labelColor.withAlphaComponent(0.68)
+        let bg=selected || on ? tone.withAlphaComponent(selected ? 0.14 : 0.08) :
+            NSColor.labelColor.withAlphaComponent(0.045)
+        pill(bounds.insetBy(dx:0.5,dy:0.5),bg,7,selected ? tone.withAlphaComponent(0.4) : nil)
+        let small=bounds.width<50
+        symbol(selected ? "checkmark.circle" : Choice.parallel.icon,
+               small ? bounds.midX : 16,13,12,fg,.semibold)
+        if !small {text("并行",30,5,12,fg,selected ? .semibold:.medium)}
+    }
+}
+final class MergeChip:Touch {
+    override func draw(_ dirtyRect:NSRect) {
+        let on=hover || isHighlighted
+        let fg=on ? ink(.deep) : NSColor.labelColor.withAlphaComponent(0.68)
+        pill(bounds.insetBy(dx:0.5,dy:0.5),on ? fg.withAlphaComponent(0.1) : NSColor.labelColor.withAlphaComponent(0.045),7)
+        symbol("arrow.triangle.merge",bounds.width<50 ? bounds.midX:16,13,12,fg,.semibold)
+        if bounds.width>=50 {text("合并",30,5,12,fg,.medium)}
+    }
+}
+final class ModeToolbar:NSView {
+    let merge=MergeChip(frame:.zero)
+    let review=Chip(frame:CGRect(x:0,y:0,width:76,height:26))
+    let parallel=ParallelChip(frame:CGRect(x:82,y:0,width:68,height:26))
+    init() {
+        super.init(frame:CGRect(x:0,y:0,width:150,height:26))
+        addSubview(review);addSubview(parallel);addSubview(merge)
+        merge.setAccessibilityLabel("合并分支")
+        merge.toolTip="合并当前会话的分支，预览后一起发回原会话"
+    }
+    required init?(coder:NSCoder){fatalError()}
+    func refresh(_ mode:Choice,_ layout:ToolbarLayout,_ provider:String,_ peer:String){
+        review.frame=CGRect(x:0,y:0,width:layout.review,height:26)
+        parallel.isHidden=layout.parallel==0
+        if !parallel.isHidden {
+            parallel.frame=CGRect(x:layout.review+6,y:0,width:layout.parallel,height:26)
+        }
+        merge.isHidden=layout.merge==0
+        merge.frame=CGRect(x:layout.width-layout.merge,y:0,width:layout.merge,height:26)
+        parallel.refresh(mode)
+        review.mode = mode == .parallel && !parallel.isHidden ? .normal : mode
+        let message:String
+        switch review.mode {
+        case .cross: message="交叉会审 · 双方独立出稿，交换互审，"+provider+" 汇总"
+        case .parallel: message="并行已选 · 打开菜单切回普通模式"
+        case .normal: message="双审 · 选择本轮模式"
+        default: message=mode.name+" · "+provider+" 主办，"+peer+" 复核"
+        }
+        review.setAccessibilityLabel(message)
+        review.toolTip=message+"。只对本轮有效。"
+        review.needsDisplay=true
+    }
+}
 class Sheet:NSView {
     override var isFlipped:Bool{true}
     override func draw(_ dirtyRect:NSRect){
@@ -112,7 +179,7 @@ private final class ModelLink:Touch {
 final class Picker:Sheet {
     static let size=CGSize(width:316,height:CGFloat(Choice.allCases.count)*53+74)
     var lead="Codex",peer="反重力",explanation="",warn=false
-    var pick:((Choice)->Void)?, history:(()->Void)?, settings:(()->Void)?
+    var pick:((Choice)->Void)?, history:(()->Void)?, settings:(()->Void)?, merge:(()->Void)?
     var rows=[Row]()
     let preview=HoverPreview()
     func clearHover(){
@@ -131,6 +198,8 @@ final class Picker:Sheet {
             }
             rows.append(row);addSubview(row)
         }
+        let join=ActionLink(frame:CGRect(x:92,y:8,width:106,height:26))
+        join.title="合并分支  ›";join.onTap={[weak self] in self?.merge?()};addSubview(join)
         let models=ModelLink(frame:CGRect(x:frame.width-92,y:7,width:80,height:26))
         models.setAccessibilityLabel("模型设置")
         models.toolTip="设置 Codex 和反重力的后台模型与推理强度"
@@ -144,7 +213,7 @@ final class Picker:Sheet {
         lead=a.provider;peer=a.peer
         warn=error != nil
         explanation=error ?? "仅本轮生效，发送后恢复普通"
-        let details=["只用当前助手，关闭本轮审查","\(lead) 先做，\(peer) 检查结果","\(peer) 先分析，\(lead) 拟方案，\(peer) 再复核","双方独立出稿，交换互审，\(lead) 汇总"]
+        let details=["取消本轮双审或并行指令","\(lead) 先做，\(peer) 检查结果","\(peer) 先分析，\(lead) 拟方案，\(peer) 再复核","双方独立出稿，交换互审，\(lead) 汇总","另派工作者，原任务继续，结果回到本会话"]
         for r in rows {
             r.selected=r.mode==mode;r.desc=details[r.mode.rawValue]
             r.setAccessibilityHelp(r.desc);r.needsDisplay=true
@@ -154,7 +223,6 @@ final class Picker:Sheet {
     override func draw(_ d:NSRect){
         super.draw(d)
         text("本轮模式",16,12,13,.labelColor,.semibold)
-        text(lead+"  ⇄  "+peer,91,13,11.5,.secondaryLabelColor,.medium,119)
         pill(CGRect(x:bounds.width-101,y:13,width:0.5,height:14),.separatorColor,0)
         pill(CGRect(x:15,y:bounds.height-35,width:bounds.width-30,height:0.5),.separatorColor,0)
         let showLive = !warn && !live.isEmpty
@@ -193,7 +261,7 @@ func reportText(_ raw:String)->NSAttributedString {
 final class Workflow:Sheet {
     var mode=Choice.normal
     var lead="Codex",peer="反重力"
-    var height:CGFloat { [148,244,292,343][mode.rawValue] }
+    var height:CGFloat { [148,244,292,343,244][mode.rawValue] }
     func label(_ s:String,_ x:CGFloat,_ y:CGFloat,_ w:CGFloat,_ color:NSColor,_ size:CGFloat=12,_ weight:NSFont.Weight = .medium){
         let p=NSMutableParagraphStyle();p.alignment = .center
         (s as NSString).draw(in:CGRect(x:x,y:y,width:w,height:22),withAttributes:[.font:NSFont.systemFont(ofSize:size,weight:weight),.foregroundColor:color,.paragraphStyle:p])
@@ -280,7 +348,15 @@ final class Workflow:Sheet {
         text("流程预览",208,13,11,.secondaryLabelColor)
         label("你提交问题",14,42,250,.secondaryLabelColor,11.5)
         let center:CGFloat=139
-        if mode == .cross {
+        if mode == .parallel {
+            let blue=ink(.parallel),green=ink(.deep)
+            route(137,61,74,85,blue);route(141,61,204,85,green)
+            card(lead,"继续原任务",89,14,120)
+            card("Orca 工作者","执行新任务",89,144,120)
+            route(74,138,130,166,blue);route(204,138,148,166,green)
+            card(lead,"在本会话统一汇总",170)
+            label("发送后由主助手派发，使用额外额度",14,bounds.height-28,250,.secondaryLabelColor,11)
+        }else if mode == .cross {
             crossFlow()
         }else{
             let stages=[[(lead,"直接答复")],[(lead,"准备方案"),(peer,"检查方案和证据"),(lead,"核实意见并答复")],

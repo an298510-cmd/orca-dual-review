@@ -6,12 +6,16 @@ func signalHost(_ state:String) {
 }
 final class DualApp:NSObject,NSApplicationDelegate {
     let locator=Locator()
-    let chip=Chip(frame:CGRect(x:0,y:0,width:76,height:26))
+    let toolbar=ModeToolbar()
+    var chip:Chip { toolbar.review }
+    private var displayedMode=Choice.normal
+    let merger=MergePanel()
+    lazy var mergeWindow=FloatWindow(merger,shadow:true)
     let picker=Picker(frame:CGRect(origin:.zero,size:Picker.size))
     let models=ModelPicker(frame:CGRect(origin:.zero,size:ModelPicker.size))
     lazy var options=FloatWindow(models,shadow:true)
     let recordsView=Records(frame:CGRect(x:0,y:0,width:414,height:530))
-    lazy var button=FloatWindow(chip,shadow:false)
+    lazy var button=FloatWindow(toolbar,shadow:false)
     lazy var popup=FloatWindow(picker,shadow:true)
     lazy var history=FloatWindow(recordsView,shadow:true)
     var anchor:Anchor?,last=Date.distantPast,notice=Date.distantPast
@@ -28,6 +32,7 @@ final class DualApp:NSObject,NSApplicationDelegate {
     }
     func dismiss(){
         closeFlow()
+        if mergeWindow.isVisible {mergeWindow.orderOut(nil);merger.reset()}
         if options.isVisible {models.invalidate();options.orderOut(nil)}
         picker.clearHover();popup.orderOut(nil)
         chip.open=false;chip.hover=false;chip.needsDisplay=true
@@ -37,7 +42,7 @@ final class DualApp:NSObject,NSApplicationDelegate {
         if history.isVisible && recordsView.pinned {
             restorePinned=true;history.orderOut(nil);generation+=1
         }
-        if options.isVisible || popup.isVisible || history.isVisible{dismiss()}
+        if options.isVisible || popup.isVisible || history.isVisible || mergeWindow.isVisible{dismiss()}
         anchor=nil
     }
     func frameFor(_ p:NSPanel)->CGRect {
@@ -103,7 +108,17 @@ final class DualApp:NSObject,NSApplicationDelegate {
             }
         }
     }
+    func toggleMerge(){
+        let open=mergeWindow.isVisible
+        dismiss()
+        guard !open,button.isVisible,let a=anchor,let fresh=locator.find(fresh:true),
+              same(a.editor,fresh.editor),same(a.window,fresh.window),fresh.frame==a.frame else{return}
+        merger.begin()
+        mergeWindow.setFrame(frameFor(mergeWindow),display:true)
+        mergeWindow.orderFrontRegardless()
+    }
     func toggle(){
+        if mergeWindow.isVisible {dismiss()}
         if options.isVisible || popup.isVisible || history.isVisible{dismiss();return}
         guard let a=anchor, let fresh=locator.find(fresh:true),same(a.editor,fresh.editor) else{tick(true);return}
         let c=Choice.from(headOf(a.editor))
@@ -128,13 +143,25 @@ final class DualApp:NSObject,NSApplicationDelegate {
         }
         popup.setFrame(frameFor(popup),display:true);popup.orderFrontRegardless()
     }
+    func toggleParallel(){
+        if mergeWindow.isVisible {dismiss()}
+        guard let a=anchor,let fresh=locator.find(fresh:true),
+              same(a.editor,fresh.editor),fresh.lead==a.lead,fresh.frame==a.frame,
+              Choice.from(headOf(fresh.editor))==displayedMode else{dismiss();tick(true);return}
+        choose(displayedMode.togglingParallel)
+    }
     func choose(_ m:Choice){
         picker.clearHover()
         guard !checking,let a=anchor,let actual=locator.find(fresh:true),same(a.editor,actual.editor),actual.lead==a.lead else{dismiss();return}
-        checking=true;defer{checking=false}
-        if let error=selectMode(m,at:actual){
+        checking=true
+        let error=selectMode(m,at:actual)
+        checking=false
+        if let error=error{
             picker.refresh(actual,Choice.from(headOf(actual.editor)),error)
-            notice=Date().addingTimeInterval(3.5);return
+            notice=Date().addingTimeInterval(3.5)
+            chip.open=true;chip.needsDisplay=true
+            popup.setFrame(frameFor(popup),display:true);popup.orderFrontRegardless()
+            return
         }
         dismiss();tick(true)
     }
@@ -155,19 +182,18 @@ final class DualApp:NSObject,NSApplicationDelegate {
         }
         let sameHost=same(anchor?.editor,a.editor) && anchor?.lead==a.lead
         if !sameHost || anchor?.frame.origin != a.frame.origin {
-            if options.isVisible || popup.isVisible{dismiss()}
+            if options.isVisible || popup.isVisible || mergeWindow.isVisible{dismiss()}
             if history.isVisible && !recordsView.pinned && !sameHost{dismiss()}
         }
         anchor=a
         let mode=Choice.from(headOf(a.editor))
         var frame=macRect(a.frame)
-        if mode == .normal && frame.width>76{frame.size.width=76}
-        if chip.mode != mode || !sameHost || !button.isVisible || button.frame != frame || force{
-            chip.mode=mode;chip.needsDisplay=true
-            let t=mode == .cross ? "交叉会审 · 双方独立出稿，交换互审，"+a.provider+" 汇总" :
-                (mode == .normal ? "双 AI 审查" : mode.name)+" · "+a.provider+" 主办，"+a.peer+" 复核"
-            chip.setAccessibilityLabel(t);chip.toolTip=t+"。只对本轮有效。"
+        let layout=ToolbarLayout(available:frame.width,mode:mode)
+        frame.size.width=layout.width
+        if displayedMode != mode || !sameHost || !button.isVisible || button.frame != frame || force{
+            displayedMode=mode
             if button.frame != frame{button.setFrame(frame,display:true)}
+            toolbar.refresh(mode,layout,a.provider,a.peer)
             if !button.isVisible{button.orderFrontRegardless()}
         }
         if restorePinned && recordsView.pinned{
@@ -179,8 +205,13 @@ final class DualApp:NSObject,NSApplicationDelegate {
         }
     }
     func applicationDidFinishLaunching(_ n:Notification){
-        button.title="双审";popup.title="本轮模式";history.title="双审流程"
+        button.title="双审、并行与合并";popup.title="本轮模式";history.title="双审流程"
         chip.onTap={[weak self] in self?.toggle()}
+        mergeWindow.title="合并分支"
+        merger.close={[weak self] in self?.dismiss()}
+        toolbar.merge.onTap={[weak self] in self?.toggleMerge()}
+        picker.merge=toolbar.merge.onTap
+        toolbar.parallel.onTap={[weak self] in self?.toggleParallel()}
         options.title="后台审查模型"
         picker.settings={[weak self] in self?.openSettings()}
         models.back={[weak self] saved in self?.returnToModes(saved:saved)}
@@ -188,7 +219,7 @@ final class DualApp:NSObject,NSApplicationDelegate {
         picker.history={[weak self] in self?.showHistory()}
         recordsView.close={[weak self] in self?.dismiss()}
         event=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown]){[weak self] _ in
-            if let o=self,o.options.isVisible || o.popup.isVisible || (o.history.isVisible && !o.recordsView.pinned){o.dismiss()}
+            if let o=self,o.mergeWindow.isVisible || o.options.isVisible || o.popup.isVisible || (o.history.isVisible && !o.recordsView.pinned){o.dismiss()}
         }
         let center=NSWorkspace.shared.notificationCenter
         center.addObserver(forName:NSWorkspace.didActivateApplicationNotification,object:nil,queue:.main){[weak self] _ in self?.tick(true)}
@@ -219,6 +250,27 @@ if CommandLine.arguments.contains("--test") {
             precondition((full as NSString).substring(from:Choice.removeCount(full))==msg)
         }
     }
+    precondition(Choice.parallel.togglingParallel == .normal)
+    precondition(Choice.normal.togglingParallel == .parallel)
+    precondition(Choice.parallel.marker.contains("/orchestration") && !Choice.parallel.marker.contains("双审"))
+    precondition(DraftChange("  /fork", .parallel).isCommand)
+    for old in Choice.allCases {
+        for next in Choice.allCases {
+            for msg in ["", "检查网络 🐳\n  再汇总  ", " \n\u{fffc}附件", "📚 另一个任务"] {
+                let source=(old.prefix+msg).replacingOccurrences(of:" ",with:"\u{a0}")
+                let change=DraftChange(source,next)
+                precondition(change.matches(next.prefix+msg))
+                precondition(!change.matches(next.prefix+msg+"x"))
+                precondition(Choice.from(String(change.expected.prefix(Choice.headLength)))==next)
+            }
+        }
+        for w in 26...380 {
+            let layout=ToolbarLayout(available:CGFloat(w),mode:old)
+            precondition(layout.width <= CGFloat(w) && layout.review >= 26)
+            precondition((w<58) == (layout.parallel==0))
+            precondition((w<90) == (layout.merge==0))
+        }
+    }
     precondition(reportText("**结论**").string=="结论")
     for i in 0...260 {
         let a=CGRect(x:10,y:10,width:410,height:120),b=CGRect(x:12,y:80,width:34,height:34),c=CGRect(x:46+i,y:85,width:120,height:24)
@@ -226,7 +278,7 @@ if CommandLine.arguments.contains("--test") {
             precondition(a.contains(r) && !r.intersects(b) && !r.intersects(c))
         }
     }
-    print("PASS markers and button placement");exit(0)
+    print("PASS markers, parallel draft transitions and adaptive button placement");exit(0)
 }
 let app=NSApplication.shared
 app.setActivationPolicy(.accessory)

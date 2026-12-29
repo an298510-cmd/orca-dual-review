@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "dual-review",
   "name": "Orca Dual Review",
-  "version": "1.2.6",
-  "description": "在 Orca 输入框旁切换双人协作、深度会审或交叉会审，独立选择两边的模型和推理强度，实时查看进度。后台 Codex 默认开启 Fast。",
+  "version": "1.2.10",
+  "description": "在 Orca 输入框旁选择双审模式、添加并行任务，或预览同一会话下两个分支的回复，确认后一起发回原会话。支持独立模型设置与实时进度。",
   "engines": {
     "orca": ">=1.4.300"
   },
