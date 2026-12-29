@@ -7,27 +7,28 @@ private enum Backend: String, CaseIterable {
 }
 
 private let strengthNames = ["":"默认", "none":"无", "low":"低", "medium":"中", "high":"高",
-                             "xhigh":"超高", "max":"最高", "ultra":"极致"]
+                             "xhigh":"超高", "max":"最大", "ultra":"极致"]
 private struct ModelOption: Decodable {
     let id: String, label: String, efforts: [String]
     var supportsFast: Bool? = nil
-    static let automatic = ModelOption(id:"",label:"跟随命令行默认设置",efforts:[""])
+    static let follow = ModelOption(id:"@chat",label:"跟随当前会话",efforts:[""])
 }
 private struct ModelList: Decodable {
     var version = 1
     var codex = [ModelOption](), agy = [ModelOption]()
     subscript(_ side: Backend) -> [ModelOption] {
         let items = side == .codex ? codex : agy
-        return [.automatic] + items.filter { !$0.id.isEmpty && !$0.efforts.isEmpty &&
+        return [.follow] + items.filter { !$0.id.isEmpty && !$0.efforts.isEmpty &&
             $0.efforts.count <= strengthNames.count && $0.efforts.allSatisfy {strengthNames[$0] != nil} }
     }
 }
 private struct Preference: Codable, Equatable {
-    var model = "", effort = ""
+    var model = ModelOption.follow.id, effort = ""
     // The key is absent in pre-1.2.6 preferences and on the other provider.
     var fast: Bool? = nil
     mutating func select(_ row: ModelOption) {
         let current = effort
+        if row.id == ModelOption.follow.id && model != row.id {fast=nil}
         model = row.id
         // A concrete Antigravity variant always carries a supported level.
         if row.efforts.contains(current) { return }
@@ -62,6 +63,9 @@ final class ModelPicker: Sheet {
     private var blockedFast:Bool {wantsFast && current(.codex)?.supportsFast == false}
     private func groupTop(_ side:Backend) -> CGFloat {side == .codex ? 65:170+Self.speedHeight}
     var back: ((Bool)->Void)?
+    var selectedChat:(()->String?)?
+    private struct Resolved:Decodable {let label:String,effort:String,fast:Bool?}
+    private var preview=[String:Resolved]()
     private let directory = base
     private var catalog = ModelList()
     private var draft = Preferences()
@@ -80,9 +84,16 @@ final class ModelPicker: Sheet {
             if let data=try? Data(contentsOf:file), data.count<=4096,
                let prefs=try? JSONDecoder().decode(Preferences.self,from:data),prefs.version==1 {
                 draft=prefs
+                for side in Backend.allCases {
+                    let id = draft[side].model
+                    if id.isEmpty || (side == .agy && id == "@agy") {
+                        draft[side].model = ModelOption.follow.id
+                    }
+                }
             } else { notify("设置文件有误，请重新选择并保存",true) }
         }
-        rebuild()
+        preview=[:]
+        if selectedChat != nil {submit("preview")} else {rebuild()}
     }
     func invalidate() { revision+=1;job="" }
     private func readCatalog() {
@@ -93,7 +104,7 @@ final class ModelPicker: Sheet {
         } else {
             catalog=ModelList()
             if FileManager.default.fileExists(atPath:file.path) { notify("模型列表不可用，请点击刷新",true) }
-            else { notify("首次选模型请点「刷新列表」，也可直接使用默认设置") }
+            else { notify("首次使用请点「刷新列表」") }
         }
     }
     private func current(_ side:Backend) -> ModelOption? {
@@ -104,17 +115,17 @@ final class ModelPicker: Sheet {
     }
     private func notify(_ message:String,_ alert:Bool=false) {note=message;warning=alert}
 
-    private struct Reply:Decodable {let failed:[String]}
+    private struct Reply:Decodable {let failed:[String];let preview:[String:Resolved]?}
     private func submit(_ command:String) {
         guard !loading else{return}
-        let isSave=command=="save"
+        let isSave=command=="save",isPreview=command=="preview",reader=selectedChat
         guard let script=ProcessInfo.processInfo.environment["ORCA_REVIEW_SETTINGS_SCRIPT"],script.hasPrefix("/") else {
             notify("未找到设置程序，请重新启用双审",true);rebuild();return
         }
         let token=revision
         let payload=isSave ? try? JSONEncoder().encode(draft) : nil
         job=command
-        notify(isSave ? "正在保存…" : "正在读取两边的模型列表…")
+        if !isPreview {notify(isSave ? "正在保存…" : "正在读取两边的模型列表…")}
         rebuild()
         work.async { [weak self] in
             let proc=Process(), input=Pipe(), output=Pipe()
@@ -123,8 +134,9 @@ final class ModelPicker: Sheet {
             proc.standardInput=input;proc.standardOutput=output;proc.standardError=FileHandle.nullDevice
             var result:Reply?
             do {
+                let body=isPreview ? reader?().map{Data($0.utf8)}:payload
                 try proc.run()
-                if let data=payload {try input.fileHandleForWriting.write(contentsOf:data)}
+                if let data=body {try input.fileHandleForWriting.write(contentsOf:data)}
                 try input.fileHandleForWriting.close()
                 let data=output.fileHandleForReading.readDataToEndOfFile()
                 proc.waitUntilExit()
@@ -134,13 +146,17 @@ final class ModelPicker: Sheet {
             DispatchQueue.main.async {
                 guard let o=self, o.revision==token else{return}
                 o.job=""
+                if isPreview {
+                    o.preview=response?.preview ?? [:];o.rebuild();return
+                }
                 if let response=response {
                     if isSave {o.back?(true);return}
                     o.readCatalog()
                     if response.failed.isEmpty {o.notify("模型列表已更新")}
                     else {o.notify(response.failed.joined(separator:"、")+" 刷新失败，请检查 CLI 和登录状态",true)}
                 } else {o.notify(isSave ? "保存失败，请重新选择后再试" : "刷新失败，已保留原列表",true)}
-                o.rebuild()
+                if response != nil && !isSave && o.selectedChat != nil {o.submit("preview")}
+                else {o.rebuild()}
             }
         }
     }
@@ -172,7 +188,7 @@ final class ModelPicker: Sheet {
             symbol("arrow.counterclockwise",14,16,11,.secondaryLabelColor)
             text("恢复默认",27,7,12,.secondaryLabelColor,.medium)
         },{[weak self] in
-            self?.draft=Preferences();self?.notify("保存后将恢复默认模型，并开启 Codex Fast");self?.rebuild()
+            self?.draft=Preferences();self?.notify("保存后模型、推理强度和速度将跟随会话");self?.rebuild()
         })
         let ready=valid && !loading
         let save=action(self,CGRect(x:277,y:bounds.height-45,width:81,height:32),"保存模型设置",{r,on in
@@ -197,7 +213,7 @@ final class ModelPicker: Sheet {
             text(label,10,7,12.5,row == nil ? .systemOrange:.labelColor,.medium,r.width-38)
             symbol("chevron.up.chevron.down",r.maxX-15,15,10,.secondaryLabelColor)
         },{[weak self] in self?.choosing=side;self?.rebuild()})
-        button.setAccessibilityHelp("点按选择后台审查使用的模型")
+        button.setAccessibilityHelp(value.model==ModelOption.follow.id ? summary(side):"点按选择后台审查使用的模型")
         guard let options=row?.efforts,options.count>1 else{return}
         let width=319/CGFloat(options.count)
         for (n,level) in options.enumerated(){
@@ -218,28 +234,48 @@ final class ModelPicker: Sheet {
         }
     }
     private func buildSpeed() {
+        let automatic=draft.codex.model==ModelOption.follow.id
         let available=current(.codex)?.supportsFast != false
-        for (index,fast) in [false,true].enumerated() {
-            let selected = wantsFast == fast
-            let title = fast ? "Fast" : "普通"
-            let disabled = fast && !available
-            let rect=CGRect(x:179+CGFloat(index)*84,y:groupTop(.codex)+101,width:84,height:28)
+        let choices:[Bool?]=automatic ? [nil,false,true]:[false,true]
+        let x:CGFloat=automatic ? 124:179
+        let width=(347-x)/CGFloat(choices.count)
+        for (index,fast) in choices.enumerated() {
+            let selected = automatic ? draft.codex.fast==fast : wantsFast==fast
+            let title=fast.map{$0 ? "Fast":"普通"} ?? "跟随"
+            let disabled = fast==true && !available
+            let rect=CGRect(x:x+CGFloat(index)*width,y:groupTop(.codex)+101,width:width,height:28)
             let button=action(self,rect,"Codex 运行速度 "+title+(selected ? "，已选":""),{r,on in
                 let tint=ink(.pair)
                 if selected || on {
                     pill(r.insetBy(dx:1,dy:1),selected ? tint.withAlphaComponent(0.13):NSColor.labelColor.withAlphaComponent(0.055),6)
                 }
                 let c:NSColor = disabled ? .disabledControlTextColor:(selected ? tint:.secondaryLabelColor)
-                if fast {symbol("bolt.fill",24,14,11,c,.semibold)}
-                text(title,fast ? 35:30,6,12,c,selected ? .semibold:.regular)
+                if fast==true {symbol("bolt.fill",r.midX-16,14,11,c,.semibold)}
+                text(title,r.midX+(fast==true ? -7:-12),6,12,c,selected ? .semibold:.medium)
             },{[weak self] in
                 guard let o=self else{return}
                 o.draft.codex.fast=fast;o.notify("");o.rebuild()
             })
             button.isEnabled = !loading && !disabled
-            button.toolTip=disabled ? "当前模型不支持 Fast" :
-                (fast ? "请求 Codex 快速处理，保留所选推理强度" : "后台 Codex 使用普通速度")
+            button.toolTip=disabled ? "当前模型不支持 Fast" : fast==nil ? "随当前会话切换普通或 Fast" :
+                (fast==true ? "请求 Codex 快速处理，保留所选推理强度" : "后台 Codex 使用普通速度")
         }
+    }
+
+    private func summary(_ side:Backend)->String {
+        guard let item=preview[side.rawValue] else {
+            if job=="preview" {return "正在读取当前会话…"}
+            return catalog[side].count<=1 ? "请先刷新模型列表":"未能预览，请核对聊天或刷新模型列表"
+        }
+        var parts=[item.label]
+        if let strength=strengthNames[item.effort],!item.effort.isEmpty {
+            let code=["xhigh":"XHigh","max":"Max","ultra":"Ultra"][item.effort] ?? item.effort.capitalized
+            parts.append(strength+" ("+code+")")
+        }
+        if side == .codex,let fast=draft.codex.fast ?? item.fast {
+            parts.append(fast ? "Fast":"普通")
+        }
+        return parts.joined(separator:"  ·  ")
     }
 
     private func buildList(_ side:Backend) {
@@ -260,7 +296,7 @@ final class ModelPicker: Sheet {
             let frame=CGRect(x:2,y:CGFloat(index)*29.5,width:348,height:29)
             if checked {target=frame}
             let count=item.efforts.filter{!$0.isEmpty}.count
-            let hint=item.id.isEmpty ? "" : (count==0 ? "固定强度" : String(count)+" 档强度")
+            let hint=item.id==ModelOption.follow.id ? "每轮更新" : (count==0 ? "固定强度" : String(count)+" 档强度")
             let b=action(doc,frame,item.label+(checked ? "，已选":""),{r,on in
                 if checked || on {pill(r,checked ? side.tint.withAlphaComponent(0.09):NSColor.labelColor.withAlphaComponent(0.06),6)}
                 text(item.label,13,6,12.5,checked ? side.tint:.labelColor,checked ? .semibold:.regular,237)
@@ -270,7 +306,7 @@ final class ModelPicker: Sheet {
                 guard let o=self else{return}
                 o.draft[side].select(item);o.choosing=nil;o.notify("");o.rebuild()
             })
-            b.toolTip=item.id.isEmpty ? "不覆盖命令行的模型和推理强度" : item.label+" · "+item.id
+            b.toolTip=item.id==ModelOption.follow.id ? "按发起审查的会话选择模型和强度" : item.label+" · "+item.id
         }
         if !target.isEmpty {doc.scrollToVisible(target)}
     }
@@ -289,22 +325,24 @@ final class ModelPicker: Sheet {
             pill(CGRect(x:14.5,y:y+0.5,width:345,height:96+(side == .codex ? Self.speedHeight:0)),NSColor.controlBackgroundColor.withAlphaComponent(0.54),10,.separatorColor)
             pill(CGRect(x:27,y:y+21,width:7,height:7),side.tint,3.5)
             text(side.name,41,y+15,13,side.tint,.semibold)
-            text("推理强度",28,y+42,10.5,.secondaryLabelColor,.medium)
+            let auto=draft[side].model==ModelOption.follow.id
+            text(auto ? "当前预览":"推理强度",28,y+42,10.5,.secondaryLabelColor,.medium)
             let levels=current(side)?.efforts ?? []
             if levels.count>1 {
                 pill(CGRect(x:26,y:y+58,width:321,height:30),NSColor.labelColor.withAlphaComponent(0.047),7)
             } else {
-                let explanation=draft[side].model.isEmpty ? "选择具体模型后可设置强度" :
+                let explanation=auto ? summary(side) :
                     (levels.isEmpty ? "请重新选择模型":"此模型使用固定强度")
-                text(explanation,28,y+64,12,.secondaryLabelColor)
+                text(explanation,28,y+62,12,auto ? side.tint:.secondaryLabelColor,auto ? .medium:.regular,319)
             }
         }
         let y=groupTop(.codex)+100
         pill(CGRect(x:27,y:y-5,width:320,height:0.5),.separatorColor,0)
         text("运行速度",28,y+7,12,.labelColor,.medium)
-        pill(CGRect(x:178,y:y,width:170,height:30),NSColor.labelColor.withAlphaComponent(0.047),7)
+        let start:CGFloat=draft.codex.model==ModelOption.follow.id ? 123:178
+        pill(CGRect(x:start,y:y,width:348-start,height:30),NSColor.labelColor.withAlphaComponent(0.047),7)
         let invalid=blockedFast ? "此模型不支持 Fast，请选普通速度或更换模型" : "当前组合不可用，请重选模型或强度"
-        let msg=valid ? (note.isEmpty ? "保存后从下一轮双审开始生效":note) : invalid
+        let msg=valid ? (note.isEmpty ? "每轮开始时读取设置，本轮内保持不变":note) : invalid
         text(msg,18,bounds.height-76,11.5,warning || !valid ? .systemOrange:.secondaryLabelColor,.regular,338)
         pill(CGRect(x:16,y:bounds.height-54,width:342,height:0.5),.separatorColor,0)
     }

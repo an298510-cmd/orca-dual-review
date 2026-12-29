@@ -66,35 +66,11 @@ final class Chip: Touch {
         pill(bounds.insetBy(dx:0.5,dy:0.5),active ? tone.withAlphaComponent(on ? 0.17:0.10) : NSColor.labelColor.withAlphaComponent(on ? 0.10:0.045),7,active ? tone.withAlphaComponent(0.25):nil)
         if bounds.width<50{symbol(active ? mode.icon:"person.2",bounds.midX,13,12,t);return}
         let expanded=bounds.width>90
-        let label=active ? (expanded ? mode.name:mode.compact) : "双审"
+        let label=active && mode != .parallel ? (expanded ? mode.name:mode.compact) : "双审"
         symbol(active ? mode.icon:"person.2",15,13,12,t)
         text(label,29,5,12,t,active ? .semibold:.medium)
         if busy && !active {pill(CGRect(x:bounds.width-16,y:10,width:6,height:6),ink(.deep),3)}
         else{symbol("chevron.down",bounds.width-12,13,8.5,t,.semibold)}
-    }
-}
-final class ParallelChip:Touch {
-    var selected=false
-    func refresh(_ mode:Choice) {
-        selected=mode == .parallel
-        let hint = selected ? "取消本条消息的并行指令" :
-            (mode == .normal ? "添加并行指令" : "将本轮双审切换为并行任务")
-        toolTip=hint+"。发送后由主助手派发独立工作者并汇总。"
-        setAccessibilityLabel(selected ? "取消并行" : "并行")
-        setAccessibilityHelp(toolTip)
-        needsDisplay=true
-    }
-    override func draw(_ dirtyRect:NSRect) {
-        let on=hover || isHighlighted
-        let tone=ink(.parallel)
-        let fg=selected || on ? tone : NSColor.labelColor.withAlphaComponent(0.68)
-        let bg=selected || on ? tone.withAlphaComponent(selected ? 0.14 : 0.08) :
-            NSColor.labelColor.withAlphaComponent(0.045)
-        pill(bounds.insetBy(dx:0.5,dy:0.5),bg,7,selected ? tone.withAlphaComponent(0.4) : nil)
-        let small=bounds.width<50
-        symbol(selected ? "checkmark.circle" : Choice.parallel.icon,
-               small ? bounds.midX : 16,13,12,fg,.semibold)
-        if !small {text("并行",30,5,12,fg,selected ? .semibold:.medium)}
     }
 }
 final class MergeChip:Touch {
@@ -109,28 +85,22 @@ final class MergeChip:Touch {
 final class ModeToolbar:NSView {
     let merge=MergeChip(frame:.zero)
     let review=Chip(frame:CGRect(x:0,y:0,width:76,height:26))
-    let parallel=ParallelChip(frame:CGRect(x:82,y:0,width:68,height:26))
     init() {
         super.init(frame:CGRect(x:0,y:0,width:150,height:26))
-        addSubview(review);addSubview(parallel);addSubview(merge)
-        merge.setAccessibilityLabel("合并分支")
-        merge.toolTip="合并当前会话的分支，预览后一起发回原会话"
+        addSubview(review);addSubview(merge)
+        merge.setAccessibilityLabel("合并会话")
+        merge.toolTip="查看会话树，选择自由合并或分支合并"
     }
     required init?(coder:NSCoder){fatalError()}
     func refresh(_ mode:Choice,_ layout:ToolbarLayout,_ provider:String,_ peer:String){
         review.frame=CGRect(x:0,y:0,width:layout.review,height:26)
-        parallel.isHidden=layout.parallel==0
-        if !parallel.isHidden {
-            parallel.frame=CGRect(x:layout.review+6,y:0,width:layout.parallel,height:26)
-        }
         merge.isHidden=layout.merge==0
         merge.frame=CGRect(x:layout.width-layout.merge,y:0,width:layout.merge,height:26)
-        parallel.refresh(mode)
-        review.mode = mode == .parallel && !parallel.isHidden ? .normal : mode
+        review.mode=mode
         let message:String
         switch review.mode {
         case .cross: message="交叉会审 · 双方独立出稿，交换互审，"+provider+" 汇总"
-        case .parallel: message="并行已选 · 打开菜单切回普通模式"
+        case .parallel: message="双审 · 已选并行任务，选择普通模式可取消"
         case .normal: message="双审 · 选择本轮模式"
         default: message=mode.name+" · "+provider+" 主办，"+peer+" 复核"
         }
@@ -199,7 +169,7 @@ final class Picker:Sheet {
             rows.append(row);addSubview(row)
         }
         let join=ActionLink(frame:CGRect(x:92,y:8,width:106,height:26))
-        join.title="合并分支  ›";join.onTap={[weak self] in self?.merge?()};addSubview(join)
+        join.title="合并会话  ›";join.onTap={[weak self] in self?.merge?()};addSubview(join)
         let models=ModelLink(frame:CGRect(x:frame.width-92,y:7,width:80,height:26))
         models.setAccessibilityLabel("模型设置")
         models.toolTip="设置 Codex 和反重力的后台模型与推理强度"

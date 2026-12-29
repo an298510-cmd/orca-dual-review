@@ -7,7 +7,6 @@ enum Choice: Int, CaseIterable {
     var name:String { ["普通模式","双人协作","深度会审","交叉会审","并行任务"][rawValue] }
     var icon:String { ["bubble.left","person.2","checkmark.shield","arrow.left.arrow.right","arrow.triangle.branch"][rawValue] }
     var compact:String { ["普通","协作","会审","交叉","并行"][rawValue] }
-    var togglingParallel:Choice { self == .parallel ? .normal : .parallel }
     var marker:String {
         switch self {
         case .normal: return ""
@@ -82,21 +81,18 @@ struct Anchor {
     var peer:String {lead=="agy" ? "Codex" : "反重力"}
 }
 // All sizes include only the unobstructed part of the composer row.
-let toolbarWidthLimit:CGFloat = 250
+let toolbarWidthLimit:CGFloat = 176
 struct ToolbarLayout {
-    let review:CGFloat, parallel:CGFloat, merge:CGFloat
-    var width:CGFloat { review + (parallel > 0 ? 6 + parallel : 0) + (merge > 0 ? 6 + merge : 0) }
-    init(available w:CGFloat, mode:Choice) {
-        let expanded = mode != .normal && mode != .parallel
-        if w >= 224 {
-            review = expanded && w >= 250 ? 102 : 76
-            parallel = 68; merge = 68
-        } else if w >= 182 {
-            review = 76; parallel = 68; merge = 26
-        } else if w >= 140 {
-            review = 76; parallel = 26; merge = 26
+    let review:CGFloat,merge:CGFloat
+    var width:CGFloat {review + (merge > 0 ? 6 + merge : 0)}
+    init(available w:CGFloat,mode:Choice) {
+        if w >= 150 {
+            review = mode != .normal && mode != .parallel && w >= toolbarWidthLimit ? 102 : 76
+            merge = 68
+        } else if w >= 108 {
+            review = 76; merge = 26
         } else {
-            review = 26; parallel = w >= 58 ? 26 : 0; merge = w >= 90 ? 26 : 0
+            review = 26; merge = w >= 58 ? 26 : 0
         }
     }
 }

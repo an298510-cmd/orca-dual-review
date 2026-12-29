@@ -3,7 +3,7 @@
   "id": "dual-review",
   "name": "Orca Dual Review",
   "version": "1.3.0-beta.3",
-  "description": "让 Codex 与反重力协作或互审。macOS 支持并行任务、同一会话的分支合并和独立模型设置。Windows 双审功能公测中。",
+  "description": "让 Codex 与反重力协作或互审。macOS 支持并行任务、会话树、自由合并与分支合并。Windows 双审功能公测中。",
   "engines": {
     "orca": ">=1.4.300"
   },

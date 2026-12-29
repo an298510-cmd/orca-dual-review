@@ -38,7 +38,7 @@ struct ReviewModelSnapshot:Decodable,Equatable {
             if model.isEmpty{return ""}
             return key=="agy" ? "固定":"默认"
         }
-        return ["low":"低","medium":"中","high":"高","xhigh":"超高","max":"最高","ultra":"极致","none":"无"][effort] ?? "未知"
+        return ["low":"低","medium":"中","high":"高","xhigh":"超高","max":"最大","ultra":"极致","none":"无"][effort] ?? "未知"
     }
 }
 struct Run:Decodable,Equatable {

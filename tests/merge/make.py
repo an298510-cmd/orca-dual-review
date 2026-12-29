@@ -22,8 +22,8 @@ def tab(n):
 at=1798495200000
 tabs=[]
 for i,label,parent in [(0,'第一版训练',None),(1,'优化数据',0),(2,'优化参数',0),(3,'优化架构',0),
-                       (4,'其他会话',None),(5,'其他会话的分支',4),(6,'已关闭的标签',0),
-                       (7,'另一个工作区',0),(8,'远程分支',0),(9,'独立新聊天',None)]:
+                       (4,'模型评测',None),(5,'错误率复查',4),(6,'已关闭的标签',0),
+                       (7,'另一个工作区',0),(8,'远程分支',0),(9,'上线方案',None)]:
     w='other' if i==7 else 'w'
     host='remote' if i==8 else 'local'
     record=dict(createdAt=at+i,location=dict(executionHostId=host,workspaceId=w),conversationName='STALE_METADATA')
@@ -64,7 +64,10 @@ turn(1,25,'REMOVED')
 turn(1,29,'token=FAKE_TEST')
 turn(2,9,'建议沿用第一版的数据，把学习率减半，观察验证集表现。')
 turn(3,9,'第三条分支')
-turn(5,9,'OTHER_CHAT')
+turn(4,9,'先完成两组对照实验，再进行联合评测。')
+turn(5,9,'超时率仍然超过目标，请先修复超时问题。')
+turn(9,5,'先验证小流量，再决定是否扩大范围。')
+turn(9,9,'建议先做灰度验证，保留回滚方案。')
 turn(6,9,'CLOSED')
 db.execute("insert into journal_item_tombstones values(?,'e','23')",(sid(1),))
 db.execute("insert into journal_removed_turns values(?,'e','25')",(sid(1),))
@@ -80,3 +83,7 @@ if (d/'lost').exists(): sys.exit(1)
 print(json.dumps(dict(ok=True,result=dict(status='accepted',receipt=dict(orcaSessionId=a[2].split(':')[1],requestId='xyz',chat=dict(epoch='e'),delivery='admitted_queued')))))
 ''')
 stub.chmod(0o700)
+
+free=d/'free-cli'
+free.write_text(stub.read_text().replace("d/'calls'","d/'free-calls'"))
+free.chmod(0o700)
