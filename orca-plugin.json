@@ -3,7 +3,7 @@
   "id": "dual-review",
   "name": "Orca Dual Review",
   "version": "1.3.0-beta.3",
-  "description": "Codex 与反重力双 AI 审查，支持 macOS 和 Windows 测试版。Mac 可分别选择模型和推理强度，后台 Codex 默认开启 Fast。",
+  "description": "让 Codex 与反重力协作或互审。macOS 支持并行任务、同一会话的分支合并和独立模型设置。Windows 双审功能公测中。",
   "engines": {
     "orca": ">=1.4.300"
   },

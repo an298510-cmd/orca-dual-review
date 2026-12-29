@@ -3,11 +3,19 @@ import ApplicationServices
 let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/orca-duo")
 let orcaID = "com.stablyai.orca"
 enum Choice: Int, CaseIterable {
-    case normal, pair, deep, cross
-    var name:String { ["普通模式","双人协作","深度会审","交叉会审"][rawValue] }
-    var icon:String { ["bubble.left","person.2","checkmark.shield","arrow.left.arrow.right"][rawValue] }
-    var compact:String { ["普通","协作","会审","交叉"][rawValue] }
-    var marker:String { self == .normal ? "" : "【\(name)，请先运行 ~/.local/share/orca-duo/双审】" }
+    case normal, pair, deep, cross, parallel
+    var name:String { ["普通模式","双人协作","深度会审","交叉会审","并行任务"][rawValue] }
+    var icon:String { ["bubble.left","person.2","checkmark.shield","arrow.left.arrow.right","arrow.triangle.branch"][rawValue] }
+    var compact:String { ["普通","协作","会审","交叉","并行"][rawValue] }
+    var togglingParallel:Choice { self == .parallel ? .normal : .parallel }
+    var marker:String {
+        switch self {
+        case .normal: return ""
+        case .parallel: return "【并行：用 Orca /orchestration 另派工作者处理下文，原任务继续，全部完成后在此会话汇总】"
+        default: return "【\(name)，请先运行 ~/.local/share/orca-duo/双审】"
+        }
+    }
+    static let headLength = allCases.map { $0.prefix.utf16.count }.max() ?? 0
     var prefix:String { self == .normal ? "" : marker + " " }
     static func from(_ value:String) -> Choice {
         let text=value.replacingOccurrences(of:"\u{a0}",with:" ")
@@ -73,6 +81,25 @@ struct Anchor {
     var provider:String {lead=="agy" ? "反重力" : "Codex"}
     var peer:String {lead=="agy" ? "Codex" : "反重力"}
 }
+// All sizes include only the unobstructed part of the composer row.
+let toolbarWidthLimit:CGFloat = 250
+struct ToolbarLayout {
+    let review:CGFloat, parallel:CGFloat, merge:CGFloat
+    var width:CGFloat { review + (parallel > 0 ? 6 + parallel : 0) + (merge > 0 ? 6 + merge : 0) }
+    init(available w:CGFloat, mode:Choice) {
+        let expanded = mode != .normal && mode != .parallel
+        if w >= 224 {
+            review = expanded && w >= 250 ? 102 : 76
+            parallel = 68; merge = 68
+        } else if w >= 182 {
+            review = 76; parallel = 68; merge = 26
+        } else if w >= 140 {
+            review = 76; parallel = 26; merge = 26
+        } else {
+            review = 26; parallel = w >= 58 ? 26 : 0; merge = w >= 90 ? 26 : 0
+        }
+    }
+}
 func controlFrame(in area:CGRect, row:CGRect, obstacles:[CGRect])->CGRect? {
     let extras=obstacles.filter{$0.height>8 && $0.width>5 && $0.maxY>row.midY-6 && $0.minY<row.midY+6}.sorted{$0.minX<$1.minX}
     var left=area.minX+8
@@ -83,7 +110,7 @@ func controlFrame(in area:CGRect, row:CGRect, obstacles:[CGRect])->CGRect? {
         left=max(left,r.maxX)
     }
     guard var g=gaps.max(by:{$0.width<$1.width}) else{return nil}
-    g.size.width=g.width>=102 ? 102 : (g.width>=76 ? 76 : 26)
+    g.size.width=min(g.width,toolbarWidthLimit)
     return g
 }
 func locate(_ root: AXUIElement, _ window:AXUIElement, _ g:AXUIElement)->Anchor? {
@@ -159,10 +186,10 @@ func headOf(_ e:AXUIElement)->String {
     let len=(attribute(e,"AXNumberOfCharacters") as? Int) ?? -1
     if len==0{return ""}
     if len>0 {
-        var r=CFRange(location:0,length:min(44,len));var v:CFTypeRef?
+        var r=CFRange(location:0,length:min(Choice.headLength,len));var v:CFTypeRef?
         if AXUIElementCopyParameterizedAttributeValue(e,"AXStringForRange" as CFString,AXValueCreate(.cfRange,&r)!,&v) == .success,let s=v as? String{return s}
     }
-    return String(str(e,"AXValue").prefix(44))
+    return String(str(e,"AXValue").prefix(Choice.headLength))
 }
 func plainDraft(_ e:AXUIElement)->String? {
     guard let value=attribute(e,"AXValue") as? String else{return nil}
@@ -188,6 +215,23 @@ func replaceVerifiedSelection(_ e:AXUIElement,_ next:String,_ cut:Int,_ previous
     }
     return true
 }
+struct DraftChange {
+    let cut:Int, prefix:String, suffix:String
+    var expected:String { prefix+suffix }
+    var isCommand:Bool {
+        suffix.trimmingCharacters(in:.whitespacesAndNewlines).hasPrefix("/")
+    }
+    init(_ content:String, _ mode:Choice) {
+        cut=Choice.removeCount(content)
+        prefix=mode.prefix
+        suffix=(content as NSString).substring(from:cut)
+    }
+    func matches(_ actual:String) -> Bool {
+        if actual==expected{return true}
+        if suffix.isEmpty && actual.trimmingCharacters(in:.whitespacesAndNewlines)==prefix.trimmingCharacters(in:.whitespacesAndNewlines){return true}
+        return actual.replacingOccurrences(of:"\u{a0}",with:" ")==expected.replacingOccurrences(of:"\u{a0}",with:" ")
+    }
+}
 func selectMode(_ mode:Choice,at a:Anchor)->String? {
     let e=a.editor
     guard attribute(e,"AXExpanded") as? Bool != true else{return "请先关闭输入候选框"}
@@ -198,19 +242,18 @@ func selectMode(_ mode:Choice,at a:Anchor)->String? {
     guard attribute(e,"AXFocused") as? Bool == true,let content=plainDraft(e) else{return "输入框已变化，请重试"}
     let old=Choice.from(content)
     if old==mode{return nil}
-    let cut=Choice.removeCount(content)
+    let edit=DraftChange(content,mode)
+    let cut=edit.cut
     let range=attrRange(e)
-    let suffix=(content as NSString).substring(from:cut)
-    if suffix.hasPrefix("/") && mode != .normal{return "请先退出斜杠命令，再开启审查"}
+    if edit.isCommand && mode != .normal{return "请先退出斜杠命令，再切换模式"}
     guard selectRange(e,0,cut) else{return "无法定位草稿开头，未修改"}
     usleep(17000)
     guard attribute(e,"AXFocused") as? Bool==true,let now=attrRange(e),now.location==0,now.length==cut, plainDraft(e)==content else{return "草稿正在变化，请稍后再试"}
     guard replaceVerifiedSelection(e,mode.prefix,cut,content) else{return "请先点一下输入框再重试"}
-    let expected=mode.prefix+suffix
     for _ in 0..<10{
         usleep(17000)
         guard let actual=plainDraft(e) else{continue}
-        if Choice.from(actual)==mode && (actual==expected || actual.replacingOccurrences(of:"\u{a0}",with:" ")==expected.replacingOccurrences(of:"\u{a0}",with:" ") || (suffix.isEmpty && actual.trimmingCharacters(in:.whitespacesAndNewlines)==mode.marker)) {
+        if Choice.from(actual)==mode && edit.matches(actual) {
             if attribute(e,"AXFocused") as? Bool == true {
                 let n=max(0,min(actual.utf16.count,(range?.location ?? content.utf16.count)-cut+mode.prefix.utf16.count))
                 _=selectRange(e,n,0)

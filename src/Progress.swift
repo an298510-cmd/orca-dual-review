@@ -116,7 +116,7 @@ struct Run:Decodable,Equatable {
 
 // The bridge's opaque ID is a digest of the JSON array [session, epoch, item].
 // Check it before reading any message text. Row numbers alone can be reused.
-private func fingerprint(_ values:[String])->String {
+func fingerprint(_ values:[String])->String {
     let bytes=values.map{value -> String in
         var s="\""
         for n in value.utf16{
@@ -136,13 +136,13 @@ private func fingerprint(_ values:[String])->String {
     }.joined(separator:",")
     return SHA256.hash(data:Data(("["+bytes+"]").utf8)).map{String(format:"%02x",$0)}.joined()
 }
-private func prose(_ raw:String)->String {
+func prose(_ raw:String)->String {
     guard let obj=try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [String:Any],
         let body=obj["body"] as? [String:Any],let blocks=body["blocks"] as? [[String:Any]] else {return ""}
     return blocks.compactMap{$0["type"] as? String=="text" ? $0["text"] as? String : nil}.joined(separator:"\n")
 }
-private func safeText(_ raw:String)->String {
-    let t=String(raw.prefix(6000)).trimmingCharacters(in:.whitespacesAndNewlines)
+func safeText(_ raw:String,limit:Int=6000)->String {
+    let t=String(raw.prefix(limit)).trimmingCharacters(in:.whitespacesAndNewlines)
     if t.range(of:#"(?i)(PRIVATE KEY-|\b(?:sk-|gh[pousr]_|github_pat_|AIza|Bearer\s+|eyJ)[A-Za-z0-9_.\-]{8,}|(?:api[ _-]?key|token|secret|password|cookie|密码|密钥|令牌)\s*["']?\s*[:=：]|://[^/\s]+:[^/\s]+@|;base64,|agent-session-attachments/)"#,options:.regularExpression) != nil {
         return "可能包含敏感信息，已隐藏预览。"
     }
