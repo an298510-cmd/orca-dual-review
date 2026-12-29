@@ -1,4 +1,4 @@
-# Orca Dual Review · 双 AI 审查
+# Dual Review for Orca · 双 AI 审查
 
 在 Orca 输入框旁选择双审模式，让 Codex 和 Antigravity（反重力）协作或互审。macOS 还可以从双审菜单添加并行任务指令，或从会话树中勾选多个来源，将结果一次带回当前聊天。
 
@@ -6,7 +6,7 @@
 
 ![双审模式选择与交叉会审流程，使用虚构的订单重复提交案例](assets/overview.png)
 
-下载 [Mac 稳定版 v1.2.15](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.2.15)。Windows 用户请下载 [Windows 公测版及安装说明](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2)。
+下载 [Mac 稳定版 v1.2.16](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.2.16)。Windows 用户请下载 [Windows 公测版及安装说明](https://github.com/an298510-cmd/orca-dual-review/releases/tag/v1.3.0-beta.2)。
 
 ## 选择审查方式
 
@@ -64,10 +64,10 @@ Fast 可能增加额度消耗。实际速度和可用档位由 CLI、模型和�
 
 1. 使用本机 macOS 版 Orca。首次启用会从源码编译界面，需要 Apple Command Line Tools、Swift 和系统 Python 3.9 或更新版本。缺少开发工具时可在终端运行 `xcode-select --install`。
 2. 确认 Codex CLI 和 Antigravity CLI（`agy`）均已安装并登录。支持 ChatGPT.app 或 Codex.app 内置的 Codex，以及 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 中权限合规的 CLI。仅安装模型的网页或桌面聊天界面可能不够。
-3. 下载 [v1.2.15 ZIP](https://github.com/an298510-cmd/orca-dual-review/releases/download/v1.2.15/orca-dual-review-1.2.15.zip) 并解压。在 **Orca → 设置 → 插件 → 添加插件** 中选择包含 `orca-plugin.json` 的文件夹。核对源码和权限，信任后启用。已安装 Orca CLI 的用户也可用以下命令安装同一版本。
+3. 下载 [v1.2.16 ZIP](https://github.com/an298510-cmd/orca-dual-review/releases/download/v1.2.16/orca-dual-review-1.2.16.zip) 并解压。在 **Orca → 设置 → 插件 → 添加插件** 中选择包含 `orca-plugin.json` 的文件夹。核对源码和权限，信任后启用。已安装 Orca CLI 的用户也可用以下命令安装同一版本。
 
 ```sh
-orca plugin install an298510-cmd/orca-dual-review@v1.2.15
+orca plugin install an298510-cmd/orca-dual-review@v1.2.16
 ```
 
 4. 如果状态栏提示「双审权限」，在 macOS **系统设置 → 隐私与安全性 → 辅助功能** 中核对 Orca 的授权。插件依靠这项权限将按钮对齐到输入框。

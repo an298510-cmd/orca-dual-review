@@ -1,8 +1,8 @@
 {
   "manifestVersion": 2,
   "id": "dual-review",
-  "name": "Orca Dual Review",
-  "version": "1.2.15",
+  "name": "Dual Review for Orca",
+  "version": "1.2.16",
   "description": "从会话树选择多个聊天或分支，预览后合并到目标会话。双审默认跟随当前 Orca 聊天的模型和推理强度，支持并行任务与实时进度。",
   "engines": {
     "orca": ">=1.4.300"
