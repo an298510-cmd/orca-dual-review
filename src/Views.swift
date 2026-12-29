@@ -101,10 +101,18 @@ final class ActionLink: Touch {
         text(title,1,4,11.5,c,.medium)
     }
 }
+private final class ModelLink:Touch {
+    override func draw(_ rect:NSRect) {
+        let c = hover || isHighlighted ? accent:NSColor.secondaryLabelColor
+        if hover || isHighlighted {pill(bounds,c.withAlphaComponent(0.08),6)}
+        symbol("slider.horizontal.3",13,13,11,c,.medium)
+        text("模型设置",25,5,11.5,c,.medium)
+    }
+}
 final class Picker:Sheet {
     static let size=CGSize(width:316,height:CGFloat(Choice.allCases.count)*53+74)
     var lead="Codex",peer="反重力",explanation="",warn=false
-    var pick:((Choice)->Void)?, history:(()->Void)?
+    var pick:((Choice)->Void)?, history:(()->Void)?, settings:(()->Void)?
     var rows=[Row]()
     let preview=HoverPreview()
     func clearHover(){
@@ -123,6 +131,11 @@ final class Picker:Sheet {
             }
             rows.append(row);addSubview(row)
         }
+        let models=ModelLink(frame:CGRect(x:frame.width-92,y:7,width:80,height:26))
+        models.setAccessibilityLabel("模型设置")
+        models.toolTip="设置 Codex 和反重力的后台模型与推理强度"
+        models.onTap={[weak self] in self?.settings?()}
+        addSubview(models)
         let last=ActionLink(frame:CGRect(x:frame.width-72,y:frame.height-31,width:65,height:26))
         last.title="审查流程  ›";last.onTap={[weak self] in self?.history?()};addSubview(last)
     }
@@ -141,7 +154,8 @@ final class Picker:Sheet {
     override func draw(_ d:NSRect){
         super.draw(d)
         text("本轮模式",16,12,13,.labelColor,.semibold)
-        text(lead+"  ⇄  "+peer,bounds.width-120,13,11.5,.secondaryLabelColor,.medium)
+        text(lead+"  ⇄  "+peer,91,13,11.5,.secondaryLabelColor,.medium,119)
+        pill(CGRect(x:bounds.width-101,y:13,width:0.5,height:14),.separatorColor,0)
         pill(CGRect(x:15,y:bounds.height-35,width:bounds.width-30,height:0.5),.separatorColor,0)
         let showLive = !warn && !live.isEmpty
         text(showLive ? live:explanation,15,bounds.height-27,11,warn ? .systemOrange:(showLive ? ink(.deep):.secondaryLabelColor),.regular,bounds.width-89)

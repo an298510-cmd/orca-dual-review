@@ -22,13 +22,33 @@ struct TurnInfo:Equatable {
     var state="",outcome="",ended:Double?,answerTime:Double?
     var question="",answer=""
 }
+// Only the settings requested for this run. Do not infer what a CLI selected
+// from the current defaults or copy the bridge's executable arguments.
+struct ReviewModelSnapshot:Decodable,Equatable {
+    let model:String,effort:String,label:String
+    // Absent on older records. Never infer a previous request from today's preferences.
+    var fast:Bool?
+    var displayName:String {
+        if model.isEmpty{return "CLI 默认"}
+        let name=label.isEmpty ? model:label
+        return String(safeText(name).prefix(96)).components(separatedBy:.newlines).joined(separator:" ")
+    }
+    func strength(_ key:String)->String {
+        if effort.isEmpty {
+            if model.isEmpty{return ""}
+            return key=="agy" ? "固定":"默认"
+        }
+        return ["low":"低","medium":"中","high":"高","xhigh":"超高","max":"最高","ultra":"极致","none":"无"][effort] ?? "未知"
+    }
+}
 struct Run:Decodable,Equatable {
     let id:String,mode:String,lead:String,reviewer:String,state:String,updated:Double
     var binding:String?,analysis:String?,review:String?,error:String?
     var userRow:Int64?,turnRow:Int64?,times:[String:Double]?
     var cross:[String:String]?,failedStep:String?
+    var models:[String:ReviewModelSnapshot]?,stepTimeout:Int?
     var turn=TurnInfo()
-    enum CodingKeys:String,CodingKey {case id,mode,lead,reviewer,state,updated,binding,analysis,review,error,userRow,turnRow,times,cross,failedStep}
+    enum CodingKeys:String,CodingKey {case id,mode,lead,reviewer,state,updated,binding,analysis,review,error,userRow,turnRow,times,cross,failedStep,models,stepTimeout}
     var deep:Bool {mode=="deep"}
     var isCross:Bool {mode=="cross"}
     var name:String {isCross ? "交叉会审":deep ? "深度会审":"双人协作"}
@@ -58,9 +78,10 @@ struct Run:Decodable,Equatable {
     }
     func stage(at now:Double)->String{
         let age=now-updated
+        let limit:Double=(stepTimeout == 480 ? 480:160)+25
         switch phase {
-        case "drafting","crosschecking":return now-(times?[phase] ?? updated)>185 ? "timeout":phase
-        case "analyzing","checking":return age>185 ? "timeout":phase
+        case "drafting","crosschecking":return now-(times?[phase] ?? updated)>limit ? "timeout":phase
+        case "analyzing","checking":return age>limit ? "timeout":phase
         case "waiting":return age>7200 && turn.state != "running" ? "unknown":phase
         case "synth":return age>7200 ? "unknown":phase
         default:return phase
